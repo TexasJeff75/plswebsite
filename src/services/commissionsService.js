@@ -206,6 +206,12 @@ export const commissionCalculationsService = {
 
       const custFilter = (r.applies_to_customer_name || '').trim().toLowerCase();
       const prodFilter = (r.applies_to_product_code || '').trim().toLowerCase();
+
+      // A general rule (no customer, product or trigger-rep filter) only covers the
+      // payee's own invoices. Without this, a rep with one filtered rule plus one
+      // general rule earned on every paid invoice in the period, from every rep.
+      if (!r.applies_to_sales_rep_id && !custFilter && !prodFilter && invoiceRepId !== salesRep?.id) return false;
+
       if (custFilter && !customerName.includes(custFilter)) return false;
       if (prodFilter && !productService.includes(prodFilter)) return false;
       if (r.effective_from && invoiceDate && invoiceDate < r.effective_from) return false;
