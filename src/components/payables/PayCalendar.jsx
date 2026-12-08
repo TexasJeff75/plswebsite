@@ -14,9 +14,10 @@ const KIND_STYLES = {
   scheduled: 'border-teal-500/40 bg-teal-500/15 text-teal-200',
   paid: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
   bill: 'border-violet-500/40 bg-violet-500/15 text-violet-200',
+  unlinked: 'border-dashed border-slate-500/60 bg-slate-500/10 text-slate-300',
   due: 'border-dashed border-amber-500/50 bg-amber-500/10 text-amber-200',
 };
-const LEGEND = ['planned', 'scheduled', 'bill', 'missed', 'paid', 'due'];
+const LEGEND = ['planned', 'scheduled', 'missed', 'paid', 'bill', 'unlinked', 'due'];
 const MAX_CHIPS = 3;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -28,6 +29,8 @@ function itemNote(x) {
   if (x.kind === 'due' && x.pastDue) return `Past due since ${shortDay(x.bill.due_date)}`;
   if (x.kind === 'due' && x.noDueDate) return 'No due date in BILL';
   if (x.kind === 'scheduled' && x.paymentStatus === 'WAITING_ON_APPROVAL') return 'Waiting on approval in BILL';
+  if (x.kind === 'unlinked') return 'Link it to a plan payment on the Pay Plan tab. Not counted in totals.';
+  if (x.kind === 'bill') return 'Scheduled in BILL by hand. Not on the Pay Plan list.';
   if (x.count > 1) return `Payment ${x.seq} of ${x.count}`;
   return '';
 }
@@ -98,10 +101,10 @@ export default function PayCalendar() {
     return Array.from({ length: 8 }, (_, n) => {
       const from = iso(addDays(start, 7 * n));
       const to = iso(addDays(start, 7 * n + 6));
-      const inWeek = allItems.filter((x) => x.date >= from && x.date <= to && x.kind !== 'paid');
+      const inWeek = allItems.filter((x) => x.date >= from && x.date <= to && x.kind !== 'paid' && (x.kind !== 'due' || showDue));
       return { start: from, ...totals(inWeek), count: inWeek.length };
     });
-  }, [allItems, today]);
+  }, [allItems, today, showDue]);
 
   if (error) return <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">Could not load the calendar: {error}</div>;
   if (!data || !month) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-teal-400" /></div>;
@@ -117,7 +120,8 @@ export default function PayCalendar() {
     <div className="space-y-6">
       <p className="text-sm text-slate-400">
         Every planned and scheduled payment on its date, plus bills that are not planned yet on their due date. Weeks run Sunday to
-        Saturday, like the Cash Flow tab, so the week totals can go straight into the forecast. Click a payment or a due bill to plan it.
+        Saturday, like the Pay Plan and Cash Flow tabs. Week totals match the Pay Plan list, plus any payment scheduled in BILL on a
+        bill with no plan (shown in purple). Click a payment or a due bill to plan it.
       </p>
 
       <section className="rounded-lg border border-slate-700 bg-slate-800/50 p-4">
