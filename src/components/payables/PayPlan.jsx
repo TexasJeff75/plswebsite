@@ -96,12 +96,12 @@ export default function PayPlan() {
 
   useEffect(() => { load(); }, []);
 
-  // What went out: BILL payments processed in an earlier pay-list week (Monday to Sunday).
+  // What went out: BILL payments processed in an earlier pay-list week (Sunday to Saturday).
   useEffect(() => {
     if (!data?.today) return;
-    const monday = startOfWeek(parseISO(data.today), { weekStartsOn: 1 });
-    const start = iso(addDays(monday, -7 * paidWeeksBack));
-    const end = iso(addDays(monday, -7 * paidWeeksBack + 6));
+    const sunday = startOfWeek(parseISO(data.today), { weekStartsOn: 0 });
+    const start = iso(addDays(sunday, -7 * paidWeeksBack));
+    const end = iso(addDays(sunday, -7 * paidWeeksBack + 6));
     let live = true;
     setPaid(null);
     payablesService.getPaymentsBetween(start, end)
@@ -215,9 +215,10 @@ export default function PayPlan() {
   }, [bills, filter, search]);
 
   // Weekly pay list: open and scheduled installments from this week through the next 12.
+  // Weeks run Sunday to Saturday, the same as the Calendar and Cash Flow tabs.
   const payWeeks = useMemo(() => {
     if (!today) return [];
-    const start = startOfWeek(parseISO(today), { weekStartsOn: 1 });
+    const start = startOfWeek(parseISO(today), { weekStartsOn: 0 });
     const weeks = Array.from({ length: 13 }, (_, n) => ({
       start: iso(addDays(start, 7 * n)), end: iso(addDays(start, 7 * n + 6)), rows: [],
     }));
@@ -458,7 +459,7 @@ export default function PayPlan() {
 
       <section className="rounded-lg border border-slate-700 bg-slate-800/50 p-4">
         <h3 className="mb-1 text-base font-semibold text-white">Weekly pay list</h3>
-        <p className="mb-3 text-xs text-slate-500">Planned payments by week. Release a whole week, or tick the payments you want and release only those, to create them in BILL; the rest stay planned. Released and scheduled ones show BILL's date and can be canceled until BILL starts processing.</p>
+        <p className="mb-3 text-xs text-slate-500">Planned payments by week (Sunday to Saturday, like the Calendar and Cash Flow tabs). Release a whole week, or tick the payments you want and release only those, to create them in BILL; the rest stay planned. Released and scheduled ones show BILL's date and can be canceled until BILL starts processing.</p>
         {pickedRows.length > 0 && (
           <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-teal-500/40 bg-slate-900 p-3">
             <span className="text-sm font-medium text-teal-200">
