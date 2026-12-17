@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
-import { AlertCircle, BarChart3, CalendarClock, CalendarDays, Landmark, Wallet, Loader2, Lock, RefreshCw, TrendingDown } from 'lucide-react';
+import { AlertCircle, BarChart3, CalendarClock, CalendarDays, FileSpreadsheet, Landmark, Wallet, Loader2, Lock, RefreshCw, TrendingDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { payablesService } from '../services/payablesService';
 import SpendDashboard from './payables/SpendDashboard';
@@ -9,6 +9,7 @@ import PayPlan from './payables/PayPlan';
 import CashFlow from './payables/CashFlow';
 import BankDashboard from './payables/BankDashboard';
 import PayCalendar from './payables/PayCalendar';
+import { exportRange } from './payables/exportRange';
 
 const TABS = [
   { id: 'spend', label: 'Spend', icon: BarChart3 },
@@ -37,6 +38,8 @@ export default function Payables() {
   const [tab, setTab] = useState('spend');
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
 
   const isAllowed = profile?.role === 'Super Admin';
 
@@ -83,6 +86,26 @@ export default function Payables() {
     }
   }
 
+  async function handleExport() {
+    setExporting(true);
+    setExportError('');
+    try {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+      const settings = await payablesService.getCashSettings();
+      const { from, to, showFrom } = exportRange(today, settings.starting_cash_week);
+      const [cash, planView, { downloadPayablesWorkbook }] = await Promise.all([
+        payablesService.getCashFlow({ from, to }),
+        payablesService.getPayPlanView(),
+        import('./payables/exportWorkbook'),
+      ]);
+      downloadPayablesWorkbook({ cash, planView, today, showFrom });
+    } catch (err) {
+      setExportError(err.message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   if (!isAllowed) {
     return (
       <div className="flex items-center justify-center min-h-96">
@@ -125,6 +148,19 @@ export default function Payables() {
           </div>
         </div>
         <div className="flex flex-col items-start gap-1 md:items-end">
+          <div className="flex flex-wrap gap-2">
+          {hasData && (
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={exporting || syncing}
+              title="Download the cash flow, invoice schedule and tie-out as an Excel file"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+            >
+              {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+              {exporting ? 'Building file…' : 'Export to Excel'}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSync}
@@ -134,6 +170,7 @@ export default function Payables() {
             {syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
             {syncing ? 'Syncing from BILL…' : 'Sync now'}
           </button>
+          </div>
           <p className="text-xs text-slate-400">
             {syncing && syncProgress
               ? `${syncedRecords.toLocaleString()} records copied${syncProgress.more ? ', continuing…' : ''}`
@@ -173,6 +210,12 @@ export default function Payables() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {exportError && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
+          Could not build the Excel file: {exportError}
         </div>
       )}
 
