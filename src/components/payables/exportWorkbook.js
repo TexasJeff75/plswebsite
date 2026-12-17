@@ -124,7 +124,12 @@ const C = {
   people: 'FF15803D', vendors: 'FF1D4ED8',
   bad: 'FFFEE2E2', badText: 'FFB91C1C', warn: 'FFFED7AA', warnText: 'FF9A3412',
 };
-const MONEY = '#,##0.00;[Red]-#,##0.00';
+const MONEY = '#,##0.00;[Red]-#,##0.00;""';
+// Turns a cell into a live formula, keeping the value we computed as the cached result.
+const setFormula = (cell, formula) => {
+  const v = cell.value;
+  cell.value = { formula, result: typeof v === 'number' ? v : 0 };
+};
 const fill = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
 const font = (extra = {}) => ({ name: FONT, size: 10, ...extra });
 const thinTop = { top: { style: 'thin', color: { argb: C.border } } };
@@ -215,34 +220,57 @@ function cashSheet(wb, model, currentWeek) {
     const parts = ['paid', 'scheduled', 'planned'].filter((k) => c[k]).map((k) => `${KIND[k].label}: $${num(c[k]).toFixed(2)}`);
     return { bg: KIND[kind].bg, text: KIND[kind].text, note: parts.length > 1 ? parts.join('\n') : undefined };
   };
-  const endStyle = (w) => {
-    const v = cols[w].ending;
-    if (v === null) return null;
-    if (v < 0) return { bg: C.bad, text: C.badText, bold: true };
-    if (minCash !== null && v < minCash) return { bg: C.warn, text: C.warnText, bold: true };
-    return null;
-  };
 
-  addLine('Beginning balance', (w) => cols[w].beg, { bold: true });
+  const begRow = addLine('Beginning balance', (w) => cols[w].beg, { bold: true }).number;
   section('MONEY IN');
-  inLines.forEach((l) => addLine(l.name, (w) => num(l.amounts?.[w]), { indent: true }));
-  addLine('Total money in', (w) => cols[w].totalIn, { bold: true, total: true });
+  const inRows = inLines.map((l) => addLine(l.name, (w) => num(l.amounts?.[w]), { indent: true }).number);
+  const totalInRow = addLine('Total money in', (w) => cols[w].totalIn, { bold: true, total: true }).number;
   section('MONEY OUT');
-  outLines.forEach((l) => addLine(l.name, (w) => num(l.amounts?.[w]), { indent: true }));
-  addLine('People payments', (w) => cols[w].peopleOut, { indent: true, labelColor: C.people });
-  addLine('Vendor payments', (w) => cols[w].vendorOut, { indent: true, labelColor: C.vendors });
-  addLine('Total money out', (w) => cols[w].totalOut, { bold: true, total: true });
-  addLine('Ending balance (forecast)', (w) => cols[w].ending, { bold: true, total: true, cellStyle: endStyle });
-  addLine('Actual ending', (w) => cols[w].actual, { bold: true });
-  addLine('Open bills with no plan (not counted)', (w) => cols[w].unplanned, { cellStyle: () => ({ text: C.muted }) });
+  const outRows = outLines.map((l) => addLine(l.name, (w) => num(l.amounts?.[w]), { indent: true }).number);
+  const peopleOutRow = addLine('People payments', (w) => cols[w].peopleOut, { indent: true, labelColor: C.people }).number;
+  const vendorOutRow = addLine('Vendor payments', (w) => cols[w].vendorOut, { indent: true, labelColor: C.vendors }).number;
+  const totalOutRow = addLine('Total money out', (w) => cols[w].totalOut, { bold: true, total: true }).number;
+  const endRow = addLine('Ending balance (forecast)', (w) => cols[w].ending, { bold: true, total: true }).number;
+  const actualRow = addLine('Actual ending', (w) => cols[w].actual, { bold: true }).number;
+  const unplannedRow = addLine('Open bills with no plan (not counted)', (w) => cols[w].unplanned, { cellStyle: () => ({ text: C.muted }) }).number;
   ws.addRow([]);
   section('PEOPLE (detail behind People payments)');
-  people.forEach((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.people, cellStyle: vendorStyle(v) }));
-  addLine('Total people', (w) => cols[w].peopleOut, { bold: true, total: true });
+  const peopleRows = people.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.people, cellStyle: vendorStyle(v) }).number);
+  const totalPeopleRow = addLine('Total people', (w) => cols[w].peopleOut, { bold: true, total: true }).number;
   ws.addRow([]);
   section('VENDORS (detail behind Vendor payments)');
-  others.forEach((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.vendors, cellStyle: vendorStyle(v) }));
-  addLine('Total vendors', (w) => cols[w].vendorOut, { bold: true, total: true });
+  const vendorRows = others.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.vendors, cellStyle: vendorStyle(v) }).number);
+  const totalVendorRow = addLine('Total vendors', (w) => cols[w].vendorOut, { bold: true, total: true }).number;
+
+  // Live formulas: change any amount and the totals and balances update.
+  const sumOf = (L, list) => (list.length ? list.map((r) => `${L}${r}`).join('+') : '0');
+  const sumRange = (L, list) => (list.length ? `SUM(${L}${list[0]}:${L}${list[list.length - 1]})` : '0');
+  weeks.forEach((w, i) => {
+    const L = ws.getColumn(i + 2).letter;
+    const cell = (r) => ws.getRow(r).getCell(i + 2);
+    setFormula(cell(totalInRow), sumOf(L, inRows));
+    setFormula(cell(totalPeopleRow), sumRange(L, peopleRows));
+    setFormula(cell(totalVendorRow), sumRange(L, vendorRows));
+    setFormula(cell(peopleOutRow), `${L}${totalPeopleRow}`);
+    setFormula(cell(vendorOutRow), `${L}${totalVendorRow}`);
+    setFormula(cell(totalOutRow), [...outRows, peopleOutRow, vendorOutRow].map((r) => `${L}${r}`).join('+'));
+    if (cols[w].beg === null) return;
+    if (i > 0 && cols[weeks[i - 1]].beg !== null) {
+      const P = ws.getColumn(i + 1).letter;
+      setFormula(cell(begRow), `IF(${P}${actualRow}<>"",${P}${actualRow},${P}${endRow})`);
+    }
+    setFormula(cell(endRow), `${L}${begRow}+${L}${totalInRow}-${L}${totalOutRow}`);
+  });
+  // Ending balance turns red below zero and orange below the cash cushion, even after edits.
+  const lastL = ws.getColumn(nWeeks + 1).letter;
+  const endRef = `B${endRow}:${lastL}${endRow}`;
+  const rules = [{ type: 'cellIs', operator: 'lessThan', formulae: ['0'], priority: 1,
+    style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: C.bad } }, font: { color: { argb: C.badText }, bold: true } } }];
+  if (minCash !== null) {
+    rules.push({ type: 'cellIs', operator: 'between', formulae: ['0', String(minCash - 0.01)], priority: 2,
+      style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: C.warn } }, font: { color: { argb: C.warnText }, bold: true } } });
+  }
+  ws.addConditionalFormatting({ ref: endRef, rules });
 
   legendRows(ws, [
     ['Paid', C.paid, C.paidText],
@@ -253,7 +281,9 @@ function cashSheet(wb, model, currentWeek) {
     ...(minCash !== null ? [[`Ending balance below the $${minCash.toLocaleString()} cushion`, C.warn, C.warnText]] : []),
     ['Green name = people', null, C.people],
     ['Blue name = vendors', null, C.vendors],
+    ['Totals, balances and tie-outs are formulas: change an amount and they update.', null, C.muted],
   ]);
+  return { peopleOutRow, vendorOutRow, unplannedRow, colLetter: (w) => ws.getColumn(weeks.indexOf(w) + 2).letter };
 }
 
 function scheduleSheet(wb, rows, today, currentWeek) {
@@ -265,9 +295,11 @@ function scheduleSheet(wb, rows, today, currentWeek) {
   rows.forEach((r) => { totals[r.status] = (totals[r.status] || 0) + r.paying; });
   const sumHead = ws.addRow(['', 'Totals by status', 'Amount']);
   [2, 3].forEach((c) => { sumHead.getCell(c).font = font({ bold: true }); });
+  const statusRows = [];
   for (const s of ['Paid', 'Scheduled in BILL', 'Planned', 'Missed', 'Not in plan']) {
     if (!totals[s]) continue;
     const r = ws.addRow(['', s, round2(totals[s])]);
+    statusRows.push(r);
     const st = STATUS_STYLE[s];
     r.getCell(2).fill = fill(st.bg);
     r.getCell(2).font = font({ color: { argb: st.text } });
@@ -283,6 +315,8 @@ function scheduleSheet(wb, rows, today, currentWeek) {
   ws.views = [{ state: 'frozen', ySplit: headerRowNum }];
 
   let lastWeek;
+  let weekRow = null;
+  const weekRows = []; // [subtotal row, first data row, last data row]
   for (const r of rows) {
     if (r.week !== lastWeek) {
       const weekTotal = rows.filter((x) => x.week === r.week && x.status !== 'Not in plan').reduce((s, x) => s + x.paying, 0);
@@ -294,6 +328,8 @@ function scheduleSheet(wb, rows, today, currentWeek) {
       });
       wr.getCell(9).numFmt = MONEY;
       lastWeek = r.week;
+      weekRow = r.week ? [wr, null, null] : null;
+      if (weekRow) weekRows.push(weekRow);
     }
     const past = r.dueDate && r.week && r.status !== 'Paid' ? Math.max(0, differenceInCalendarDays(parseISO(r.week), parseISO(r.dueDate))) : null;
     const row = ws.addRow([toDate(r.week), r.vendor, r.group, r.invoice, toDate(r.invoiceDate), toDate(r.dueDate),
@@ -310,11 +346,25 @@ function scheduleSheet(wb, rows, today, currentWeek) {
     }
     if (past && past > 30) row.getCell(12).font = font({ bold: true, color: { argb: C.badText } });
     row.getCell(13).font = font({ color: { argb: C.muted } });
+    setFormula(row.getCell(12), `IF(AND(K${row.number}<>"Paid",A${row.number}<>"",F${row.number}<>""),MAX(0,A${row.number}-F${row.number}),"")`);
+    if (weekRow) {
+      weekRow[1] = weekRow[1] || row.number;
+      weekRow[2] = row.number;
+    }
+  }
+  const first = headerRowNum + 1;
+  const last = Math.max(ws.rowCount, first);
+  for (const [wr, a, b] of weekRows) {
+    if (a) setFormula(wr.getCell(9), `SUMIFS(I${a}:I${b},K${a}:K${b},"<>Not in plan")`);
+  }
+  for (const r of statusRows) {
+    setFormula(r.getCell(3), `SUMIFS($I$${first}:$I$${last},$K$${first}:$K$${last},B${r.number})`);
   }
   ws.autoFilter = { from: { row: headerRowNum, column: 1 }, to: { row: headerRowNum, column: 13 } };
+  return { first, last };
 }
 
-function tieOutSheet(wb, model, rows, currentWeek) {
+function tieOutSheet(wb, model, rows, currentWeek, cf, sched) {
   const { weeks, cols } = model;
   const ws = wb.addWorksheet('Tie-Out');
   ws.columns = [14, 28, 18, 14, 24].map((width) => ({ width }));
@@ -327,21 +377,31 @@ function tieOutSheet(wb, model, rows, currentWeek) {
   styleHeader(header);
   ws.views = [{ state: 'frozen', ySplit: header.number }];
   for (const w of weeks) {
-    const cf = cols[w].peopleOut + cols[w].vendorOut;
+    const cfTotal = cols[w].peopleOut + cols[w].vendorOut;
     const inv = byWeek[w] || 0;
-    const diff = round2(cf - inv);
-    const row = ws.addRow([toDate(w), round2(cf), round2(inv), diff, round2(cols[w].unplanned) || null]);
+    const diff = round2(cfTotal - inv);
+    const row = ws.addRow([toDate(w), round2(cfTotal), round2(inv), diff, round2(cols[w].unplanned) || null]);
     row.eachCell({ includeEmpty: true }, (cell) => {
       cell.font = font();
       if (w === currentWeek) cell.fill = fill(C.currentBg);
     });
     row.getCell(1).numFmt = 'm/d/yyyy';
     [2, 3, 4, 5].forEach((c) => { row.getCell(c).numFmt = MONEY; });
-    if (Math.abs(diff) >= 0.01) {
-      row.getCell(4).fill = fill(C.warn);
-      row.getCell(4).font = font({ bold: true, color: { argb: C.warnText } });
-    }
+    const L = cf.colLetter(w);
+    const n = row.number;
+    const CF = "'Cash Flow Forecast'";
+    const IS = "'Invoice Schedule'";
+    setFormula(row.getCell(2), `${CF}!${L}${cf.peopleOutRow}+${CF}!${L}${cf.vendorOutRow}`);
+    setFormula(row.getCell(3), `SUMIFS(${IS}!$I$${sched.first}:$I$${sched.last},${IS}!$A$${sched.first}:$A$${sched.last},A${n},${IS}!$K$${sched.first}:$K$${sched.last},"<>Not in plan")`);
+    setFormula(row.getCell(4), `B${n}-C${n}`);
+    setFormula(row.getCell(5), `${CF}!${L}${cf.unplannedRow}`);
   }
+  const lastRow = ws.rowCount;
+  ws.addConditionalFormatting({
+    ref: `D${header.number + 1}:D${lastRow}`,
+    rules: [{ type: 'expression', formulae: [`ABS(D${header.number + 1})>=0.01`], priority: 1,
+      style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: C.warn } }, font: { color: { argb: C.warnText }, bold: true } } }],
+  });
   ws.addRow([]);
   ws.addRow(['A difference (amber) usually means a BILL payment that is not linked to a planned payment, or an older paid payment that is not on the schedule.'])
     .getCell(1).font = font({ color: { argb: C.muted } });
@@ -356,9 +416,10 @@ export function buildPayablesWorkbook({ cash, planView, today, showFrom }) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Deployment Tracker';
   wb.created = new Date();
-  cashSheet(wb, model, currentWeek);
-  scheduleSheet(wb, rows, today, currentWeek);
-  tieOutSheet(wb, model, rows, currentWeek);
+  wb.calcProperties.fullCalcOnLoad = true;
+  const cf = cashSheet(wb, model, currentWeek);
+  const sched = scheduleSheet(wb, rows, today, currentWeek);
+  tieOutSheet(wb, model, rows, currentWeek, cf, sched);
   return wb;
 }
 
