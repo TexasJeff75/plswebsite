@@ -98,7 +98,7 @@ export default function Payables() {
         payablesService.getPayPlanView(),
         import('./payables/exportWorkbook'),
       ]);
-      downloadPayablesWorkbook({ cash, planView, today, showFrom });
+      await downloadPayablesWorkbook({ cash, planView, today, showFrom });
     } catch (err) {
       setExportError(err.message);
     } finally {
