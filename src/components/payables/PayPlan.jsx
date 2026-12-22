@@ -214,22 +214,30 @@ export default function PayPlan() {
     });
   }, [bills, filter, search]);
 
-  // Weekly pay list: open and scheduled installments from this week through the next 12.
-  // Weeks run Sunday to Saturday, the same as the Calendar and Cash Flow tabs.
+  // Weekly pay list: every open and scheduled installment, from this week out to the
+  // last planned payment date (at least 13 weeks). Weeks run Sunday to Saturday, the
+  // same as the Calendar and Cash Flow tabs.
   const payWeeks = useMemo(() => {
     if (!today) return [];
     const start = startOfWeek(parseISO(today), { weekStartsOn: 0 });
-    const weeks = Array.from({ length: 13 }, (_, n) => ({
-      start: iso(addDays(start, 7 * n)), end: iso(addDays(start, 7 * n + 6)), rows: [],
-    }));
+    const rows = [];
     for (const b of bills) {
       const list = b.plan?.installments || [];
       for (const i of list) {
         if (i.status === 'paid') continue;
         const date = i.status === 'missed' ? today : (i.bill_process_date || i.planned_date);
-        const w = weeks.find((x) => date >= x.start && date <= x.end);
-        if (w) w.rows.push({ ...i, date, bill: b, total: list.length });
+        if (date) rows.push({ ...i, date, bill: b, total: list.length });
       }
+    }
+    const last = rows.reduce((m, r) => (r.date > m ? r.date : m), today);
+    const days = Math.round((parseISO(last) - start) / 86400000); // round: a DST change shifts by an hour
+    const count = Math.max(13, Math.floor(days / 7) + 1);
+    const weeks = Array.from({ length: count }, (_, n) => ({
+      start: iso(addDays(start, 7 * n)), end: iso(addDays(start, 7 * n + 6)), rows: [],
+    }));
+    for (const r of rows) {
+      const w = weeks.find((x) => r.date >= x.start && r.date <= x.end);
+      if (w) w.rows.push(r);
     }
     for (const w of weeks) w.rows.sort((a, b) => a.date.localeCompare(b.date));
     return weeks.filter((w) => w.rows.length);
