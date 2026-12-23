@@ -147,7 +147,7 @@ export function RecurringList({ costs, onAdd, onEdit, onDelete }) {
         <div>
           <h3 className="flex items-center gap-2 text-base font-semibold text-white"><Repeat className="h-4 w-4 text-pink-300" />Recurring costs</h3>
           <p className="text-xs text-slate-400">
-            Fixed costs shown on the grid (dashed pink) before invoices arrive. When a real invoice is planned, scheduled or paid for that vendor in the same week, it takes the place of the forecast.
+            Fixed costs forecast before invoices arrive. They show in the Recurring costs rows (dashed pink) and the &quot;Recurring costs (forecast)&quot; line under Money out, so they lower the ending balance. When a real invoice is planned, scheduled or paid for that vendor in the same week, it takes the place of the forecast.
           </p>
         </div>
         <button type="button" onClick={onAdd}
