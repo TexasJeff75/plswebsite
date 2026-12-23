@@ -121,7 +121,7 @@ const C = {
   missed: 'FFFEE2E2', missedText: 'FFB91C1C',
   hold: 'FFF3E8FF', holdText: 'FF6B21A8',
   muted: 'FF64748B', border: 'FFCBD5E1',
-  people: 'FF15803D', vendors: 'FF1D4ED8',
+  people: 'FF15803D', vendors: 'FF1D4ED8', priority: 'FFFDE68A',
   bad: 'FFFEE2E2', badText: 'FFB91C1C', warn: 'FFFED7AA', warnText: 'FF9A3412',
 };
 const MONEY = '#,##0.00;[Red]-#,##0.00;""';
@@ -193,6 +193,7 @@ function cashSheet(wb, model, currentWeek) {
     const row = ws.addRow([label, ...weeks.map((w) => val(get(w)))]);
     row.getCell(1).font = font({ bold: !!opts.bold, color: opts.labelColor ? { argb: opts.labelColor } : undefined });
     if (opts.indent) row.getCell(1).alignment = { indent: 1 };
+    if (opts.labelBg) row.getCell(1).fill = fill(opts.labelBg);
     for (let i = 0; i < nWeeks; i += 1) {
       const cell = row.getCell(i + 2);
       cell.numFmt = MONEY;
@@ -235,11 +236,11 @@ function cashSheet(wb, model, currentWeek) {
   const unplannedRow = addLine('Open bills with no plan (not counted)', (w) => cols[w].unplanned, { cellStyle: () => ({ text: C.muted }) }).number;
   ws.addRow([]);
   section('PEOPLE (detail behind People payments)');
-  const peopleRows = people.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.people, cellStyle: vendorStyle(v) }).number);
+  const peopleRows = people.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.people, labelBg: v.priority ? C.priority : undefined, cellStyle: vendorStyle(v) }).number);
   const totalPeopleRow = addLine('Total people', (w) => cols[w].peopleOut, { bold: true, total: true }).number;
   ws.addRow([]);
   section('VENDORS (detail behind Vendor payments)');
-  const vendorRows = others.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.vendors, cellStyle: vendorStyle(v) }).number);
+  const vendorRows = others.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.vendors, labelBg: v.priority ? C.priority : undefined, cellStyle: vendorStyle(v) }).number);
   const totalVendorRow = addLine('Total vendors', (w) => cols[w].vendorOut, { bold: true, total: true }).number;
 
   // Live formulas: change any amount and the totals and balances update.
@@ -281,6 +282,7 @@ function cashSheet(wb, model, currentWeek) {
     ...(minCash !== null ? [[`Ending balance below the $${minCash.toLocaleString()} cushion`, C.warn, C.warnText]] : []),
     ['Green name = people', null, C.people],
     ['Blue name = vendors', null, C.vendors],
+    ['High priority vendor (name shaded)', C.priority, 'FF000000'],
     ['Totals, balances and tie-outs are formulas: change an amount and they update.', null, C.muted],
   ]);
   return { peopleOutRow, vendorOutRow, unplannedRow, colLetter: (w) => ws.getColumn(weeks.indexOf(w) + 2).letter };

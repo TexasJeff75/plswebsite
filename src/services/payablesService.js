@@ -220,6 +220,19 @@ export const payablesService = {
     if (error) throw error;
   },
 
+  async setVendorPriority(vendorId, high) {
+    const { error } = await supabase.rpc('ap_set_vendor_priority', { p_vendor_id: vendorId, p_high: !!high });
+    if (error) throw error;
+  },
+
+  // Moves a vendor's planned payments (not yet in BILL) from one week to another
+  // and updates each invoice's pay plan. Returns { moved, amount, bills }.
+  async moveVendorWeek(vendorId, fromWeek, toWeek) {
+    const { data, error } = await supabase.rpc('ap_move_vendor_week', { p_vendor_id: vendorId, p_from_week: fromWeek, p_to_week: toWeek });
+    if (error) throw error;
+    return data;
+  },
+
   // Newest daily snapshot of the operating bank account (Bank tab).
   async getBankSnapshot(last4 = '5761') {
     const { data, error } = await supabase.rpc('ap_bank_snapshot_latest', { p_account_last4: last4 });

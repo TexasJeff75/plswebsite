@@ -3,7 +3,7 @@ import { addDays, format, getWeek, parseISO } from 'date-fns';
 import {
   Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { AlertTriangle, Loader2, Pencil, Plus, Repeat, Save, Trash2, Users, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, Pencil, Plus, Repeat, Save, Star, Trash2, Users, X } from 'lucide-react';
 import { payablesService } from '../../services/payablesService';
 import { money } from './format';
 
@@ -208,6 +208,10 @@ export default function CashFlow() {
   const [filling, setFilling] = useState(null);
   const [lineDialog, setLineDialog] = useState(null); // { line } or { direction }
   const [deleting, setDeleting] = useState(null);
+  const [drag, setDrag] = useState(null); // { vendorId, from } while a planned payment is dragged
+  const [dropWeek, setDropWeek] = useState(null);
+  const [moving, setMoving] = useState(false);
+  const [notice, setNotice] = useState('');
 
   const today = chicagoToday();
   const currentWeek = sunday(today);
@@ -237,6 +241,34 @@ export default function CashFlow() {
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [weeksBack, weeksAhead]);
+
+  // Drag a vendor's planned amount to another week: moves those planned payments
+  // (not yet in BILL) and updates each invoice's pay plan.
+  async function movePlanned(v, from, to) {
+    setDrag(null);
+    setDropWeek(null);
+    if (!to || to === from) return;
+    const cell = v.weeks?.[from] || {};
+    setSaveError('');
+    setNotice('');
+    setMoving(true);
+    try {
+      const r = await payablesService.moveVendorWeek(v.vendor_id, from, to);
+      await load();
+      if (!r?.moved) {
+        setNotice(`Nothing planned to move for ${v.vendor_name} in the week of ${weekLabel(from)}.`);
+      } else {
+        const inBill = num(cell.paid) + num(cell.scheduled);
+        setNotice(`Moved ${money(r.amount, { cents: true })} for ${v.vendor_name} from the week of ${weekLabel(from)} to the week of ${weekLabel(to)}`
+          + `${r.bills > 1 ? ` (${r.bills} invoices)` : ''}. The pay plan is updated.`
+          + `${inBill > 0 ? ` ${money(inBill, { cents: true })} already in BILL did not move: change it in BILL.` : ''}`);
+      }
+    } catch (err) {
+      setSaveError(err.message);
+    } finally {
+      setMoving(false);
+    }
+  }
 
   async function guard(fn) {
     setSaveError('');
@@ -349,28 +381,53 @@ export default function CashFlow() {
     </tr>
   );
 
-  const vendorRow = (v) => (
-    <tr key={v.vendor_id} className="group">
-      <th className={`${stickyCell} font-normal text-slate-300`}>
-        <span className="flex items-center justify-between gap-2">
-          <span className="truncate" title={v.vendor_name}>{v.vendor_name}</span>
-          <button type="button" onClick={() => guard(() => payablesService.setVendorGroup(v.vendor_id, v.group === 'people' ? 'vendors' : 'people'))}
-            title={v.group === 'people' ? 'Move to Vendors' : 'Move to People'} aria-label={v.group === 'people' ? `Move ${v.vendor_name} to Vendors` : `Move ${v.vendor_name} to People`}
-            className="shrink-0 rounded p-1 text-slate-500 opacity-0 hover:bg-slate-700 hover:text-white group-hover:opacity-100 focus:opacity-100">
-            <Users className="h-3.5 w-3.5" />
-          </button>
-        </span>
-      </th>
-      {weeks.map((w) => {
-        const c = vendorCell(v.weeks?.[w]);
-        return (
-          <td key={w} className={`${numCell(w)} text-sm`}>
-            {c && c.total > 0 && <span title={c.title} className={`inline-block rounded px-1.5 py-0.5 ${KIND_STYLE[c.kind]}`}>{money(c.total)}</span>}
-          </td>
-        );
-      })}
-    </tr>
-  );
+  const vendorRow = (v) => {
+    const sticky = v.priority ? stickyCell.replace('bg-slate-900', 'bg-amber-950') : stickyCell;
+    return (
+      <tr key={v.vendor_id} className={`group ${v.priority ? 'bg-amber-500/10' : ''}`}>
+        <th className={`${sticky} font-normal ${v.priority ? 'border-l-2 border-amber-400 text-amber-100' : 'text-slate-300'}`}>
+          <span className="flex items-center justify-between gap-2">
+            <span className="truncate" title={v.priority ? `${v.vendor_name} (high priority)` : v.vendor_name}>{v.vendor_name}</span>
+            <span className="flex shrink-0 gap-0.5">
+              <button type="button" onClick={() => guard(() => payablesService.setVendorPriority(v.vendor_id, !v.priority))}
+                title={v.priority ? 'Remove high priority' : 'Mark as high priority'} aria-pressed={!!v.priority}
+                aria-label={v.priority ? `Remove high priority from ${v.vendor_name}` : `Mark ${v.vendor_name} as high priority`}
+                className={`rounded p-1 hover:bg-slate-700 focus:opacity-100 ${v.priority ? 'text-amber-300' : 'text-slate-500 opacity-0 hover:text-white group-hover:opacity-100'}`}>
+                <Star className="h-3.5 w-3.5" fill={v.priority ? 'currentColor' : 'none'} />
+              </button>
+              <button type="button" onClick={() => guard(() => payablesService.setVendorGroup(v.vendor_id, v.group === 'people' ? 'vendors' : 'people'))}
+                title={v.group === 'people' ? 'Move to Vendors' : 'Move to People'} aria-label={v.group === 'people' ? `Move ${v.vendor_name} to Vendors` : `Move ${v.vendor_name} to People`}
+                className="rounded p-1 text-slate-500 opacity-0 hover:bg-slate-700 hover:text-white group-hover:opacity-100 focus:opacity-100">
+                <Users className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          </span>
+        </th>
+        {weeks.map((w) => {
+          const c = vendorCell(v.weeks?.[w]);
+          const canDrag = !moving && num(v.weeks?.[w]?.planned) > 0;
+          const isTarget = drag && drag.vendorId === v.vendor_id && w >= currentWeek && w !== drag.from;
+          const hint = canDrag ? `${c.title}\nDrag to another week to move the planned amount.` : c?.title;
+          return (
+            <td key={w}
+              className={`${numCell(w)} text-sm ${isTarget && dropWeek === w ? 'outline outline-2 -outline-offset-2 outline-sky-400 bg-sky-500/20' : ''} ${isTarget && dropWeek !== w ? 'bg-sky-500/5' : ''}`}
+              onDragOver={isTarget ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropWeek !== w) setDropWeek(w); } : undefined}
+              onDragLeave={isTarget ? () => setDropWeek((cur) => (cur === w ? null : cur)) : undefined}
+              onDrop={isTarget ? (e) => { e.preventDefault(); movePlanned(v, drag.from, w); } : undefined}>
+              {c && c.total > 0 && (
+                <span title={hint} draggable={canDrag}
+                  onDragStart={canDrag ? (e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', `${v.vendor_id}|${w}`); setDrag({ vendorId: v.vendor_id, from: w }); } : undefined}
+                  onDragEnd={canDrag ? () => { setDrag(null); setDropWeek(null); } : undefined}
+                  className={`inline-block rounded px-1.5 py-0.5 ${KIND_STYLE[c.kind]} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${drag && drag.vendorId === v.vendor_id && drag.from === w ? 'opacity-50' : ''}`}>
+                  {money(c.total)}
+                </span>
+              )}
+            </td>
+          );
+        })}
+      </tr>
+    );
+  };
 
   const startField = 'rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white focus:border-teal-500 focus:outline-none';
   const startWeeks = [];
@@ -422,6 +479,13 @@ export default function CashFlow() {
         <div className="flex items-start justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
           <span>Not saved: {saveError}</span>
           <button type="button" onClick={() => setSaveError('')} aria-label="Dismiss"><X className="h-4 w-4" /></button>
+        </div>
+      )}
+
+      {notice && (
+        <div role="status" className="flex items-start justify-between gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 text-sm text-teal-100">
+          <span className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />{notice}</span>
+          <button type="button" onClick={() => setNotice('')} aria-label="Dismiss"><X className="h-4 w-4" /></button>
         </div>
       )}
 
@@ -537,7 +601,11 @@ export default function CashFlow() {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-xs text-slate-500">Click any white amount to change it. Vendor amounts come from BILL: change them on the Pay Plan tab.</p>
+        <p className="mt-2 text-xs text-slate-500">
+          Click any white amount to change it. To move a planned (blue) vendor amount, drag it to another week in the same row: the invoice&apos;s pay plan
+          moves with it. Amounts already scheduled or paid in BILL can&apos;t be moved here. Click the star next to a vendor to mark it high priority.
+          {moving && <span className="ml-2 inline-flex items-center gap-1 text-sky-300"><Loader2 className="h-3 w-3 animate-spin" />Moving...</span>}
+        </p>
       </section>
 
       {filling && (
