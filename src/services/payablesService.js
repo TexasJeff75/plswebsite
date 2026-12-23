@@ -220,6 +220,21 @@ export const payablesService = {
     if (error) throw error;
   },
 
+  async saveRecurringCost({ id, vendorId, amount, frequency, daysOfMonth, startDate, endDate, notes, active }) {
+    const { data, error } = await supabase.rpc('ap_save_recurring_cost', {
+      p_id: id || null, p_vendor_id: vendorId, p_amount: Number(amount), p_frequency: frequency,
+      p_days_of_month: daysOfMonth || [], p_start_date: startDate, p_end_date: endDate || null,
+      p_notes: notes || null, p_active: active !== false,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async deleteRecurringCost(id) {
+    const { error } = await supabase.rpc('ap_delete_recurring_cost', { p_id: id });
+    if (error) throw error;
+  },
+
   async setVendorPriority(vendorId, high) {
     const { error } = await supabase.rpc('ap_set_vendor_priority', { p_vendor_id: vendorId, p_high: !!high });
     if (error) throw error;
