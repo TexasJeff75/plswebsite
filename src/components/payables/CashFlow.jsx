@@ -7,6 +7,7 @@ import { AlertTriangle, CheckCircle2, Loader2, Pencil, Plus, Repeat, Save, Star,
 import { payablesService } from '../../services/payablesService';
 import { money } from './format';
 import { RecurringDialog, RecurringList } from './RecurringCosts';
+import { readWeeksAhead, saveWeeksAhead, weeksAheadLabel, WEEKS_AHEAD_OPTIONS } from './exportRange';
 
 // Weeks start on Sunday, like the cash flow spreadsheet.
 const iso = (d) => format(d, 'yyyy-MM-dd');
@@ -215,7 +216,8 @@ function LineDialog({ line, direction, onClose, onSave }) {
 
 export default function CashFlow() {
   const [weeksBack, setWeeksBack] = useState(4);
-  const [weeksAhead, setWeeksAhead] = useState(13);
+  const [weeksAhead, setWeeksAheadState] = useState(readWeeksAhead);
+  const setWeeksAhead = (n) => { setWeeksAheadState(n); saveWeeksAhead(n); };
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -243,7 +245,7 @@ export default function CashFlow() {
       // Fetch from the opening-balance week so the running balance is right.
       let from = viewFrom;
       if (settings.starting_cash_week && settings.starting_cash_week < from) {
-        from = settings.starting_cash_week < shift(viewTo, -7 * 100) ? shift(viewTo, -7 * 100) : settings.starting_cash_week;
+        from = settings.starting_cash_week < shift(viewFrom, -7 * 100) ? shift(viewFrom, -7 * 100) : settings.starting_cash_week;
       }
       const result = await payablesService.getCashFlow({ from, to: viewTo });
       setData(result);
@@ -494,7 +496,7 @@ export default function CashFlow() {
             </label>
             <label className="text-sm text-slate-300">Weeks ahead
               <select value={weeksAhead} onChange={(e) => setWeeksAhead(Number(e.target.value))} className={`mt-1 block ${startField}`}>
-                {[8, 13, 17, 26].map((n) => <option key={n} value={n}>{n}</option>)}
+                {WEEKS_AHEAD_OPTIONS.map((n) => <option key={n} value={n}>{weeksAheadLabel(n)}</option>)}
               </select>
             </label>
           </span>
