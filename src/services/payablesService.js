@@ -230,6 +230,28 @@ export const payablesService = {
     return data;
   },
 
+  // Loans: a vendor's invoices packaged into one repayment schedule (Pay Plan tab).
+  async getLoans() {
+    const { data, error } = await supabase.rpc('ap_loans_view');
+    if (error) throw error;
+    return data || [];
+  },
+
+  async saveLoan({ id, vendorId, billIds, startDate, months, daysOfMonth, annualRate, name, notes, today }) {
+    const { data, error } = await supabase.rpc('ap_save_loan', {
+      p_id: id || null, p_vendor_id: vendorId, p_bill_ids: billIds, p_start_date: startDate,
+      p_months: Number(months), p_days_of_month: daysOfMonth, p_annual_rate: Number(annualRate) || 0,
+      p_name: name || null, p_notes: notes || null, p_today: today || null,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async deleteLoan(id) {
+    const { error } = await supabase.rpc('ap_delete_loan', { p_id: id });
+    if (error) throw error;
+  },
+
   async deleteRecurringCost(id) {
     const { error } = await supabase.rpc('ap_delete_recurring_cost', { p_id: id });
     if (error) throw error;

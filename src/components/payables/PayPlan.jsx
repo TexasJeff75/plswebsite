@@ -6,6 +6,7 @@ import { billUrl, money } from './format';
 import { daysLate, fridayOnOrAfter, iso } from './installments';
 import PlanEditor from './PlanEditor';
 import ReleaseDialog from './ReleaseDialog';
+import { LoanDialog, LoanList } from './LoanPlans';
 
 const STATUS_STYLES = {
   planned: 'bg-sky-500/15 text-sky-300',
@@ -83,6 +84,11 @@ export default function PayPlan() {
   const [picked, setPicked] = useState(() => new Set()); // pay-list installments picked for release
   const [paidWeeksBack, setPaidWeeksBack] = useState(1); // 1 = last week
   const [paid, setPaid] = useState(null); // { start, end, payments } or { error }
+  const [loans, setLoans] = useState([]);
+  const [loanError, setLoanError] = useState('');
+  const [editingLoan, setEditingLoan] = useState(null); // {} for a new loan, or the loan
+  const [deletingLoan, setDeletingLoan] = useState(null);
+  const [loanNotice, setLoanNotice] = useState('');
 
   async function load() {
     try {
@@ -91,6 +97,28 @@ export default function PayPlan() {
       setData(await payablesService.getPayPlanView());
     } catch (err) {
       setError(err.message);
+    }
+    try {
+      setLoanError('');
+      setLoans(await payablesService.getLoans());
+    } catch (err) {
+      setLoans([]);
+      setLoanError(err.message);
+    }
+  }
+
+  async function removeLoan(loan) {
+    setBusy(true);
+    setActionError('');
+    try {
+      await payablesService.deleteLoan(loan.id);
+      setDeletingLoan(null);
+      setLoanNotice(`${loan.name} was removed. Its invoices are not planned anymore; payments already in BILL were kept.`);
+      await load();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -182,7 +210,12 @@ export default function PayPlan() {
     }
   }
 
-  const bills = data?.bills || [];
+  const loanByBill = useMemo(() => {
+    const m = new Map();
+    for (const l of loans) for (const id of l.bill_ids || []) m.set(id, l);
+    return m;
+  }, [loans]);
+  const bills = useMemo(() => (data?.bills || []).map((b) => (loanByBill.has(b.id) ? { ...b, loan: loanByBill.get(b.id) } : b)), [data, loanByBill]);
   const today = data?.today;
 
   const attention = useMemo(() => {
@@ -320,6 +353,16 @@ export default function PayPlan() {
         </section>
       )}
 
+      {loanNotice && (
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 p-3 text-sm text-indigo-100">
+          <span>{loanNotice}</span>
+          <button type="button" onClick={() => setLoanNotice('')} className="text-xs text-slate-400 hover:text-white">Dismiss</button>
+        </div>
+      )}
+      {loanError
+        ? <div className="rounded-lg border border-slate-700 bg-slate-800/50 p-3 text-sm text-slate-400">Loans are not available yet: {loanError}</div>
+        : <LoanList loans={loans} onAdd={() => setEditingLoan({})} onEdit={(l) => setEditingLoan(l)} onDelete={(l) => setDeletingLoan(l)} />}
+
       <section className="rounded-lg border border-slate-700 bg-slate-800/50 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-semibold text-white">Open bills</h3>
@@ -433,6 +476,7 @@ export default function PayPlan() {
                     <td className={`whitespace-nowrap px-3 py-2 ${pastDue ? 'text-red-300' : ''}`}>{day(b.due_date)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{money(b.still_owed, { cents: true })}</td>
                     <td className="px-3 py-2">
+                      {b.loan && <span className="mr-2 rounded-full bg-indigo-500/15 px-2 py-0.5 text-xs text-indigo-300" title={b.loan.name}>Loan</span>}
                       {planSummary(b)}
                       {((b.plan?.review_reasons?.length || 0) > 0 || b.review_flag) && (
                         <span className="ml-2 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300"
@@ -572,6 +616,30 @@ export default function PayPlan() {
         <ReleaseDialog week={releasing} onClose={() => setReleasing(null)} onDone={async () => { setReleasing(null); setPicked(new Set()); await load(); }} />
       )}
 
+      {editingLoan && (
+        <LoanDialog loan={editingLoan.id ? editingLoan : null} bills={bills} today={today} onClose={() => setEditingLoan(null)}
+          onSaved={async (r) => {
+            setEditingLoan(null);
+            setLoanNotice(`Loan saved: ${r.payments} payments of ${money(r.payment, { cents: true })} across ${r.bills} ${r.bills === 1 ? 'invoice' : 'invoices'}, paid off ${day(r.payoff_date)}.${r.skipped?.length ? ` ${r.skipped.length} skipped (already scheduled or paid in BILL).` : ''}`);
+            await load();
+          }} />
+      )}
+      {deletingLoan && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4" onClick={() => setDeletingLoan(null)}>
+          <div role="dialog" aria-label="Remove loan" className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-semibold text-white">Remove {deletingLoan.name}?</h3>
+            <p className="mt-2 text-sm text-slate-300">
+              The planned payments on its {deletingLoan.bill_ids.length} {deletingLoan.bill_ids.length === 1 ? 'invoice' : 'invoices'} are removed, and the invoices show as not planned again.
+              Payments already scheduled or paid in BILL are kept. Nothing changes in BILL.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setDeletingLoan(null)} className="rounded-lg px-4 py-2 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+              <button type="button" disabled={busy} onClick={() => removeLoan(deletingLoan)}
+                className="rounded-lg bg-red-500 px-4 py-2 text-sm font-semibold text-white hover:bg-red-400 disabled:opacity-50">{busy ? 'Removing…' : 'Remove loan'}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {editing && (
         <PlanEditor bill={editing} today={today} onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await load(); }} />
       )}
