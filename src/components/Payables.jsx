@@ -9,7 +9,7 @@ import PayPlan from './payables/PayPlan';
 import CashFlow from './payables/CashFlow';
 import BankDashboard from './payables/BankDashboard';
 import PayCalendar from './payables/PayCalendar';
-import { exportRange } from './payables/exportRange';
+import { exportRange, readWeeksAhead } from './payables/exportRange';
 
 const TABS = [
   { id: 'spend', label: 'Spend', icon: BarChart3 },
@@ -92,7 +92,7 @@ export default function Payables() {
     try {
       const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
       const settings = await payablesService.getCashSettings();
-      const { from, to, showFrom } = exportRange(today, settings.starting_cash_week);
+      const { from, to, showFrom } = exportRange(today, settings.starting_cash_week, readWeeksAhead());
       const [cash, planView, { downloadPayablesWorkbook }] = await Promise.all([
         payablesService.getCashFlow({ from, to }),
         payablesService.getPayPlanView(),
