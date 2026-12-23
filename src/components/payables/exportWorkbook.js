@@ -72,6 +72,19 @@ export function scheduleRows(planView, groups, today, showFrom) {
 }
 
 // The Cash Flow tab's weekly model: in, out, people, vendors and balances.
+// Splits each vendor into its BILL and Pay Plan amounts and its recurring forecast.
+const hasAny = (v) => Object.keys(v.weeks || {}).length > 0;
+const realOnly = (v) => ({
+  ...v,
+  weeks: Object.fromEntries(Object.entries(v.weeks || {})
+    .filter(([, c]) => c.paid || c.scheduled || c.planned)
+    .map(([w, c]) => [w, { paid: c.paid, scheduled: c.scheduled, planned: c.planned }])),
+});
+const forecastOnly = (v) => ({
+  ...v,
+  weeks: Object.fromEntries(Object.entries(v.weeks || {}).filter(([, c]) => c.forecast).map(([w, c]) => [w, { forecast: c.forecast }])),
+});
+
 export function cashModel(cash, showFrom) {
   const allWeeks = [];
   for (let w = cash.from; w <= cash.to; w = shift(w, 7)) allWeeks.push(w);
@@ -79,8 +92,10 @@ export function cashModel(cash, showFrom) {
   const inLines = lines.filter((l) => l.direction === 'in');
   const outLines = lines.filter((l) => l.direction === 'out');
   const vendors = cash.vendors || [];
-  const people = vendors.filter((v) => v.group === 'people');
-  const others = vendors.filter((v) => v.group !== 'people');
+  const real = vendors.map(realOnly).filter(hasAny);
+  const people = real.filter((v) => v.group === 'people');
+  const others = real.filter((v) => v.group !== 'people');
+  const recurringRows = vendors.map(forecastOnly).filter(hasAny);
   const settings = cash.settings || {};
   const startWeek = settings.starting_cash_week || null;
   const startCash = settings.starting_cash === null || settings.starting_cash === undefined ? null : Number(settings.starting_cash);
@@ -95,18 +110,19 @@ export function cashModel(cash, showFrom) {
     const manualOut = outLines.reduce((s, l) => s + num(l.amounts?.[w]), 0);
     const peopleOut = groupTotal(people, w);
     const vendorOut = groupTotal(others, w);
-    const totalOut = manualOut + peopleOut + vendorOut;
+    const recurringOut = groupTotal(recurringRows, w);
+    const totalOut = manualOut + peopleOut + vendorOut + recurringOut;
     const actual = cash.actuals?.[w] !== undefined ? Number(cash.actuals[w]) : null;
     let beg = null;
     if (startCash !== null && startWeek && w >= startWeek) {
       beg = w === startWeek ? startCash : (prev ? (prev.actual ?? prev.ending) : null);
     }
     const ending = beg === null ? null : beg + totalIn - totalOut;
-    cols[w] = { totalIn, manualOut, peopleOut, vendorOut, totalOut, actual, beg, ending, unplanned: num(cash.unplanned?.[w]) };
+    cols[w] = { totalIn, manualOut, peopleOut, vendorOut, recurringOut, totalOut, actual, beg, ending, unplanned: num(cash.unplanned?.[w]) };
     prev = cols[w];
   }
   const weeks = allWeeks.filter((w) => !showFrom || w >= showFrom);
-  return { weeks, cols, inLines, outLines, people, others, cellTotal, minCash };
+  return { weeks, cols, inLines, outLines, people, others, recurringRows, cellTotal, minCash };
 }
 
 // ── Styling (light versions of the Payables page colors) ──
@@ -174,7 +190,7 @@ function legendRows(ws, items) {
 }
 
 function cashSheet(wb, model, currentWeek) {
-  const { weeks, cols, inLines, outLines, people, others, cellTotal, minCash } = model;
+  const { weeks, cols, inLines, outLines, people, others, recurringRows, cellTotal, minCash } = model;
   const ws = wb.addWorksheet('Cash Flow Forecast', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4 }] });
   ws.columns = [{ width: 40 }, ...weeks.map(() => ({ width: 13 }))];
   titleRows(ws, 'Cash Flow Forecast', `Weeks run Sunday to Saturday. Purple column = current week. Exported ${format(new Date(), 'MMM d, yyyy h:mm a')}.`);
@@ -232,6 +248,7 @@ function cashSheet(wb, model, currentWeek) {
   const outRows = outLines.map((l) => addLine(l.name, (w) => num(l.amounts?.[w]), { indent: true }).number);
   const peopleOutRow = addLine('People payments', (w) => cols[w].peopleOut, { indent: true, labelColor: C.people }).number;
   const vendorOutRow = addLine('Vendor payments', (w) => cols[w].vendorOut, { indent: true, labelColor: C.vendors }).number;
+  const recurringOutRow = addLine('Recurring costs (forecast)', (w) => cols[w].recurringOut, { indent: true, labelColor: C.forecastText }).number;
   const totalOutRow = addLine('Total money out', (w) => cols[w].totalOut, { bold: true, total: true }).number;
   const endRow = addLine('Ending balance (forecast)', (w) => cols[w].ending, { bold: true, total: true }).number;
   const actualRow = addLine('Actual ending', (w) => cols[w].actual, { bold: true }).number;
@@ -244,6 +261,10 @@ function cashSheet(wb, model, currentWeek) {
   section('VENDORS (detail behind Vendor payments)');
   const vendorRows = others.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.vendors, labelBg: v.priority ? C.priority : undefined, cellStyle: vendorStyle(v) }).number);
   const totalVendorRow = addLine('Total vendors', (w) => cols[w].vendorOut, { bold: true, total: true }).number;
+  ws.addRow([]);
+  section('RECURRING COSTS (forecast, no invoice yet)');
+  const recurringDetailRows = recurringRows.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: v.group === 'people' ? C.people : C.vendors, labelBg: v.priority ? C.priority : undefined, cellStyle: vendorStyle(v) }).number);
+  const totalRecurringRow = addLine('Total recurring costs', (w) => cols[w].recurringOut, { bold: true, total: true }).number;
 
   // Live formulas: change any amount and the totals and balances update.
   const sumOf = (L, list) => (list.length ? list.map((r) => `${L}${r}`).join('+') : '0');
@@ -256,7 +277,9 @@ function cashSheet(wb, model, currentWeek) {
     setFormula(cell(totalVendorRow), sumRange(L, vendorRows));
     setFormula(cell(peopleOutRow), `${L}${totalPeopleRow}`);
     setFormula(cell(vendorOutRow), `${L}${totalVendorRow}`);
-    setFormula(cell(totalOutRow), [...outRows, peopleOutRow, vendorOutRow].map((r) => `${L}${r}`).join('+'));
+    setFormula(cell(totalRecurringRow), sumRange(L, recurringDetailRows));
+    setFormula(cell(recurringOutRow), `${L}${totalRecurringRow}`);
+    setFormula(cell(totalOutRow), [...outRows, peopleOutRow, vendorOutRow, recurringOutRow].map((r) => `${L}${r}`).join('+'));
     if (cols[w].beg === null) return;
     if (i > 0 && cols[weeks[i - 1]].beg !== null) {
       const P = ws.getColumn(i + 1).letter;
@@ -370,43 +393,41 @@ function scheduleSheet(wb, rows, today, currentWeek) {
 }
 
 function tieOutSheet(wb, model, rows, currentWeek, cf, sched) {
-  const { weeks, cols, people, others } = model;
+  const { weeks, cols } = model;
   const ws = wb.addWorksheet('Tie-Out');
-  const forecastFor = (w) => [...people, ...others].reduce((t, v) => t + num(v.weeks?.[w]?.forecast), 0);
-  ws.columns = [14, 28, 18, 18, 14, 24].map((width) => ({ width }));
+  ws.columns = [14, 28, 18, 14, 24].map((width) => ({ width }));
   titleRows(ws, 'Tie-Out: Cash Flow to Invoice Schedule', 'People and vendor payments on the Cash Flow sheet, compared with the payments on the Invoice Schedule sheet.');
   const byWeek = {};
   rows.forEach((r) => {
     if (r.week && r.status !== 'Not in plan') byWeek[r.week] = (byWeek[r.week] || 0) + r.paying;
   });
-  const header = ws.addRow(['Week Of', 'Cash Flow: People and Vendors', 'Invoice Schedule', 'Recurring Forecast', 'Difference', 'Open Bills With No Plan']);
+  const header = ws.addRow(['Week Of', 'Cash Flow: People and Vendors', 'Invoice Schedule', 'Difference', 'Open Bills With No Plan']);
   styleHeader(header);
   ws.views = [{ state: 'frozen', ySplit: header.number }];
   for (const w of weeks) {
     const cfTotal = cols[w].peopleOut + cols[w].vendorOut;
     const inv = byWeek[w] || 0;
-    const fc = round2(forecastFor(w));
-    const diff = round2(cfTotal - inv - fc);
-    const row = ws.addRow([toDate(w), round2(cfTotal), round2(inv), fc || null, diff, round2(cols[w].unplanned) || null]);
+    const diff = round2(cfTotal - inv);
+    const row = ws.addRow([toDate(w), round2(cfTotal), round2(inv), diff, round2(cols[w].unplanned) || null]);
     row.eachCell({ includeEmpty: true }, (cell) => {
       cell.font = font();
       if (w === currentWeek) cell.fill = fill(C.currentBg);
     });
     row.getCell(1).numFmt = 'm/d/yyyy';
-    [2, 3, 4, 5, 6].forEach((c) => { row.getCell(c).numFmt = MONEY; });
+    [2, 3, 4, 5].forEach((c) => { row.getCell(c).numFmt = MONEY; });
     const L = cf.colLetter(w);
     const n = row.number;
     const CF = "'Cash Flow Forecast'";
     const IS = "'Invoice Schedule'";
     setFormula(row.getCell(2), `${CF}!${L}${cf.peopleOutRow}+${CF}!${L}${cf.vendorOutRow}`);
     setFormula(row.getCell(3), `SUMIFS(${IS}!$I$${sched.first}:$I$${sched.last},${IS}!$A$${sched.first}:$A$${sched.last},A${n},${IS}!$K$${sched.first}:$K$${sched.last},"<>Not in plan")`);
-    setFormula(row.getCell(5), `B${n}-C${n}-D${n}`);
-    setFormula(row.getCell(6), `${CF}!${L}${cf.unplannedRow}`);
+    setFormula(row.getCell(4), `B${n}-C${n}`);
+    setFormula(row.getCell(5), `${CF}!${L}${cf.unplannedRow}`);
   }
   const lastRow = ws.rowCount;
   ws.addConditionalFormatting({
-    ref: `E${header.number + 1}:E${lastRow}`,
-    rules: [{ type: 'expression', formulae: [`ABS(E${header.number + 1})>=0.01`], priority: 1,
+    ref: `D${header.number + 1}:D${lastRow}`,
+    rules: [{ type: 'expression', formulae: [`ABS(D${header.number + 1})>=0.01`], priority: 1,
       style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: C.warn } }, font: { color: { argb: C.warnText }, bold: true } } }],
   });
   ws.addRow([]);
