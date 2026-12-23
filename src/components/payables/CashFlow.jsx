@@ -6,6 +6,7 @@ import {
 import { AlertTriangle, CheckCircle2, Loader2, Pencil, Plus, Repeat, Save, Star, Trash2, Users, X } from 'lucide-react';
 import { payablesService } from '../../services/payablesService';
 import { money } from './format';
+import { RecurringDialog, RecurringList } from './RecurringCosts';
 
 // Weeks start on Sunday, like the cash flow spreadsheet.
 const iso = (d) => format(d, 'yyyy-MM-dd');
@@ -81,14 +82,15 @@ const KIND_STYLE = {
   paid: 'bg-yellow-400/15 text-yellow-100',
   scheduled: 'bg-teal-500/15 text-teal-200',
   planned: 'bg-sky-500/10 text-sky-200',
+  forecast: 'border border-dashed border-pink-400/60 text-pink-200',
 };
-const KIND_LABEL = { paid: 'Paid', scheduled: 'Scheduled in BILL', planned: 'Planned, not yet in BILL' };
+const KIND_LABEL = { paid: 'Paid', scheduled: 'Scheduled in BILL', planned: 'Planned, not yet in BILL', forecast: 'Recurring forecast (no invoice yet)' };
 
 function vendorCell(cell) {
   if (!cell) return null;
-  const total = num(cell.paid) + num(cell.scheduled) + num(cell.planned);
-  const kind = cell.planned ? 'planned' : cell.scheduled ? 'scheduled' : 'paid';
-  const title = ['paid', 'scheduled', 'planned'].filter((k) => cell[k]).map((k) => `${KIND_LABEL[k]}: ${money(cell[k], { cents: true })}`).join('\n');
+  const total = num(cell.paid) + num(cell.scheduled) + num(cell.planned) + num(cell.forecast);
+  const kind = cell.planned ? 'planned' : cell.scheduled ? 'scheduled' : cell.paid ? 'paid' : 'forecast';
+  const title = ['paid', 'scheduled', 'planned', 'forecast'].filter((k) => cell[k]).map((k) => `${KIND_LABEL[k]}: ${money(cell[k], { cents: true })}`).join('\n');
   return { total, kind, title };
 }
 
@@ -212,6 +214,8 @@ export default function CashFlow() {
   const [dropWeek, setDropWeek] = useState(null);
   const [moving, setMoving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [recurring, setRecurring] = useState(null); // { cost } or { vendorId } while the dialog is open
+  const [deletingCost, setDeletingCost] = useState(null);
 
   const today = chicagoToday();
   const currentWeek = sunday(today);
@@ -297,7 +301,7 @@ export default function CashFlow() {
 
     const groupTotal = (list, w) => list.reduce((s, v) => {
       const c = v.weeks?.[w];
-      return s + (c ? num(c.paid) + num(c.scheduled) + num(c.planned) : 0);
+      return s + (c ? num(c.paid) + num(c.scheduled) + num(c.planned) + num(c.forecast) : 0);
     }, 0);
 
     const cols = {};
@@ -389,6 +393,12 @@ export default function CashFlow() {
           <span className="flex items-center justify-between gap-2">
             <span className="truncate" title={v.priority ? `${v.vendor_name} (high priority)` : v.vendor_name}>{v.vendor_name}</span>
             <span className="flex shrink-0 gap-0.5">
+              <button type="button" onClick={() => { const cost = (data.recurring || []).find((r) => r.vendor_id === v.vendor_id); setRecurring(cost ? { cost } : { vendorId: v.vendor_id }); }}
+                title={(data.recurring || []).some((r) => r.vendor_id === v.vendor_id) ? 'Edit recurring cost' : 'Add a recurring cost'}
+                aria-label={`Recurring cost for ${v.vendor_name}`}
+                className={`rounded p-1 hover:bg-slate-700 focus:opacity-100 ${(data.recurring || []).some((r) => r.vendor_id === v.vendor_id) ? 'text-pink-300' : 'text-slate-500 opacity-0 hover:text-white group-hover:opacity-100'}`}>
+                <Repeat className="h-3.5 w-3.5" />
+              </button>
               <button type="button" onClick={() => guard(() => payablesService.setVendorPriority(v.vendor_id, !v.priority))}
                 title={v.priority ? 'Remove high priority' : 'Mark as high priority'} aria-pressed={!!v.priority}
                 aria-label={v.priority ? `Remove high priority from ${v.vendor_name}` : `Mark ${v.vendor_name} as high priority`}
@@ -535,6 +545,7 @@ export default function CashFlow() {
             <span className={`rounded px-1.5 py-0.5 ${KIND_STYLE.paid}`}>Paid</span>
             <span className={`rounded px-1.5 py-0.5 ${KIND_STYLE.scheduled}`}>Scheduled in BILL</span>
             <span className={`rounded px-1.5 py-0.5 ${KIND_STYLE.planned}`}>Planned</span>
+            <span className={`rounded px-1.5 py-0.5 ${KIND_STYLE.forecast}`}>Recurring forecast</span>
             <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-violet-200">This week</span>
           </span>
         </div>
@@ -608,6 +619,25 @@ export default function CashFlow() {
         </p>
       </section>
 
+      <RecurringList costs={data.recurring} onAdd={() => setRecurring({})} onEdit={(cost) => setRecurring({ cost })} onDelete={setDeletingCost} />
+
+      {recurring && (
+        <RecurringDialog cost={recurring.cost} vendorId={recurring.vendorId} onClose={() => setRecurring(null)}
+          onSave={async (cost) => { await payablesService.saveRecurringCost(cost); setRecurring(null); await load(); }} />
+      )}
+      {deletingCost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4" onClick={() => setDeletingCost(null)}>
+          <div role="dialog" aria-label="Delete recurring cost" className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-5" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-semibold text-white">Delete the recurring cost for {deletingCost.vendor_name}?</h3>
+            <p className="mt-1 text-sm text-slate-400">Its forecast amounts leave the grid. Invoices and payments in BILL are not touched.</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setDeletingCost(null)} className="rounded-lg px-4 py-2 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+              <button type="button" onClick={async () => { const c = deletingCost; setDeletingCost(null); await guard(() => payablesService.deleteRecurringCost(c.id)); }}
+                className="rounded-lg bg-red-500/80 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500">Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
       {filling && (
         <FillDialog line={filling} weeks={weeks} currentWeek={currentWeek} onClose={() => setFilling(null)}
           onSave={async (amounts) => { await payablesService.setCashAmounts(filling.id, amounts); setFilling(null); await load(); }} />
