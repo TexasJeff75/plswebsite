@@ -87,8 +87,8 @@ const KIND_STYLE = {
 };
 const KIND_LABEL = { paid: 'Paid', scheduled: 'Scheduled in BILL', planned: 'Planned, not yet in BILL', forecast: 'Recurring forecast (no invoice yet)' };
 
-// Splits each vendor into its BILL and Pay Plan amounts (People and Vendors rows)
-// and its recurring forecast (Recurring costs rows), so each shows on its own line.
+// Loan rows keep only BILL and Pay Plan amounts. Vendor rows show their BILL and
+// Pay Plan amounts and their recurring forecast together, in the same row.
 const hasAny = (v) => Object.keys(v.weeks || {}).length > 0;
 const realOnly = (v) => ({
   ...v,
@@ -96,17 +96,15 @@ const realOnly = (v) => ({
     .filter(([, c]) => c.paid || c.scheduled || c.planned)
     .map(([w, c]) => [w, { paid: c.paid, scheduled: c.scheduled, planned: c.planned }])),
 });
-const forecastOnly = (v) => ({
-  ...v,
-  weeks: Object.fromEntries(Object.entries(v.weeks || {}).filter(([, c]) => c.forecast).map(([w, c]) => [w, { forecast: c.forecast }])),
-});
 
 function vendorCell(cell) {
   if (!cell) return null;
-  const total = num(cell.paid) + num(cell.scheduled) + num(cell.planned) + num(cell.forecast);
+  const real = num(cell.paid) + num(cell.scheduled) + num(cell.planned);
+  const forecast = num(cell.forecast);
   const kind = cell.planned ? 'planned' : cell.scheduled ? 'scheduled' : cell.paid ? 'paid' : 'forecast';
-  const title = ['paid', 'scheduled', 'planned', 'forecast'].filter((k) => cell[k]).map((k) => `${KIND_LABEL[k]}: ${money(cell[k], { cents: true })}`).join('\n');
-  return { total, kind, title };
+  const lines = ['paid', 'scheduled', 'planned', 'forecast'].filter((k) => cell[k]).map((k) => `${KIND_LABEL[k]}: ${money(cell[k], { cents: true })}`);
+  if (real > 0 && forecast > 0) lines.push(`Recurring cost expected this week: ${money(real + forecast, { cents: true })}`);
+  return { total: real + forecast, real, forecast, kind, title: lines.join('\n') };
 }
 
 function FillDialog({ line, weeks, currentWeek, onClose, onSave }) {
@@ -311,10 +309,9 @@ export default function CashFlow() {
     // Loan rows (a loan's payments and interest) get their own section and line.
     const loanRows = allRows.filter((v) => v.loan_id).map(realOnly).filter(hasAny);
     const vendors = allRows.filter((v) => !v.loan_id);
-    const real = vendors.map(realOnly).filter(hasAny);
-    const people = real.filter((v) => v.group === 'people');
-    const others = real.filter((v) => v.group !== 'people');
-    const recurringRows = vendors.map(forecastOnly).filter(hasAny);
+    const rows = vendors.filter(hasAny);
+    const people = rows.filter((v) => v.group === 'people');
+    const others = rows.filter((v) => v.group !== 'people');
     const settings = data.settings || {};
     const startWeek = settings.starting_cash_week || null;
     const startCash = settings.starting_cash === null || settings.starting_cash === undefined ? null : Number(settings.starting_cash);
@@ -332,9 +329,10 @@ export default function CashFlow() {
       const manualOut = outLines.reduce((s, l) => s + num(l.amounts?.[w]), 0);
       const peopleOut = groupTotal(people, w);
       const vendorOut = groupTotal(others, w);
-      const recurringOut = groupTotal(recurringRows, w);
+      // Recurring forecast is already inside People and Vendors; shown on its own only as a note.
+      const recurringOut = rows.reduce((s, v) => s + num(v.weeks?.[w]?.forecast), 0);
       const loanOut = groupTotal(loanRows, w);
-      const totalOut = manualOut + peopleOut + vendorOut + loanOut + recurringOut;
+      const totalOut = manualOut + peopleOut + vendorOut + loanOut;
       const actual = data.actuals?.[w] !== undefined ? Number(data.actuals[w]) : null;
       let beg = null;
       if (startCash !== null && startWeek && w >= startWeek) {
@@ -345,13 +343,13 @@ export default function CashFlow() {
       prev = cols[w];
     }
     const weeks = allWeeks.filter((w) => w >= viewFrom);
-    return { weeks, cols, inLines, outLines, people, others, loanRows, recurringRows, minCash, startCash, startWeek };
+    return { weeks, cols, inLines, outLines, people, others, loanRows, minCash, startCash, startWeek };
   }, [data, viewFrom]);
 
   if (error) return <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">Could not load the cash flow: {error}</div>;
   if (!model) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-teal-400" /></div>;
 
-  const { weeks, cols, inLines, outLines, people, others, loanRows, recurringRows, minCash, startCash } = model;
+  const { weeks, cols, inLines, outLines, people, others, loanRows, minCash, startCash } = model;
   const ahead = weeks.filter((w) => w >= currentWeek);
   const hasBalance = startCash !== null;
   const lowest = hasBalance ? ahead.reduce((lo, w) => (cols[w].ending !== null && (lo === null || cols[w].ending < cols[lo].ending) ? w : lo), null) : null;
@@ -449,12 +447,18 @@ export default function CashFlow() {
               onDragOver={isTarget ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropWeek !== w) setDropWeek(w); } : undefined}
               onDragLeave={isTarget ? () => setDropWeek((cur) => (cur === w ? null : cur)) : undefined}
               onDrop={isTarget ? (e) => { e.preventDefault(); movePlanned(v, drag.from, w); } : undefined}>
-              {c && c.total > 0 && (
+              {c && c.real > 0 && (
                 <span title={hint} draggable={canDrag}
                   onDragStart={canDrag ? (e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', `${v.vendor_id}|${w}`); setDrag({ vendorId: v.vendor_id, from: w }); } : undefined}
                   onDragEnd={canDrag ? () => { setDrag(null); setDropWeek(null); } : undefined}
                   className={`inline-block rounded px-1.5 py-0.5 ${KIND_STYLE[c.kind]} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${drag && drag.vendorId === v.vendor_id && drag.from === w ? 'opacity-50' : ''}`}>
-                  {money(c.total)}
+                  {money(c.real)}
+                </span>
+              )}
+              {c && c.forecast > 0 && (
+                <span title={c.title}
+                  className={`inline-block rounded px-1.5 py-0.5 ${KIND_STYLE.forecast} ${c.real > 0 ? 'mt-0.5 text-xs' : ''}`}>
+                  {c.real > 0 ? '+' : ''}{money(c.forecast)}
                 </span>
               )}
             </td>
@@ -598,10 +602,10 @@ export default function CashFlow() {
               {sectionRow('Money out')}
               {outLines.map(lineRow)}
               <tr><th className={stickyCell}><button type="button" onClick={() => setLineDialog({ direction: 'out' })} className="inline-flex items-center gap-1 text-xs text-teal-300 hover:text-teal-200"><Plus className="h-3.5 w-3.5" />Add money-out line</button></th>{weeks.map((w) => <td key={w} className={colClass(w)} />)}</tr>
-              {totalRow('People (from BILL)', (w) => cols[w].peopleOut, 'text-slate-200')}
-              {totalRow('Vendors (from BILL)', (w) => cols[w].vendorOut, 'text-slate-200')}
+              {totalRow('People (BILL and recurring)', (w) => cols[w].peopleOut, 'text-slate-200')}
+              {totalRow('Vendors (BILL and recurring)', (w) => cols[w].vendorOut, 'text-slate-200')}
               {totalRow('Loan payments', (w) => cols[w].loanOut, 'text-violet-200')}
-              {totalRow('Recurring costs (forecast)', (w) => cols[w].recurringOut, 'text-pink-200')}
+              {totalRow('Recurring forecast in the lines above', (w) => cols[w].recurringOut, 'text-xs text-pink-200/80')}
               {totalRow('Total out', (w) => cols[w].totalOut, 'font-semibold text-rose-300')}
 
               <tr className="border-t-2 border-slate-600">
@@ -639,9 +643,6 @@ export default function CashFlow() {
               {sectionRow(`Loans (${loanRows.length})`)}
               {loanRows.map((v) => vendorRow(v, 'l-'))}
               {!loanRows.length && <tr><td className={`${stickyCell} text-xs text-slate-500`}>Make a loan plan on the Pay Plan tab to see its payments here.</td>{weeks.map((w) => <td key={w} className={colClass(w)} />)}</tr>}
-              {sectionRow(`Recurring costs (${recurringRows.length})`)}
-              {recurringRows.map((v) => vendorRow(v, 'r-'))}
-              {!recurringRows.length && <tr><td className={`${stickyCell} text-xs text-slate-500`}>Add a recurring cost below to forecast fixed payments.</td>{weeks.map((w) => <td key={w} className={colClass(w)} />)}</tr>}
             </tbody>
           </table>
         </div>
