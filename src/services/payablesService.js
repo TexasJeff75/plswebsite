@@ -230,6 +230,30 @@ export const payablesService = {
     return data;
   },
 
+  // Debts tab: debts outside BILL (bank loans, cards, loans from people).
+  async getDebts() {
+    const { data, error } = await supabase.from('ap_debts').select('*').order('name');
+    if (error) throw error;
+    return data || [];
+  },
+
+  async saveDebt(d) {
+    const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
+    const { data, error } = await supabase.rpc('ap_save_debt', {
+      p_id: d.id || null, p_name: d.name, p_lender: d.lender || null, p_kind: d.kind || 'loan',
+      p_balance: num(d.balance), p_balance_as_of: d.balance_as_of, p_apr: num(d.apr) || 0,
+      p_payment: num(d.payment) || 0, p_payment_day: num(d.payment_day), p_payoff_date: d.payoff_date || null,
+      p_original_amount: num(d.original_amount), p_notes: d.notes || null, p_active: d.active !== false,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async deleteDebt(id) {
+    const { error } = await supabase.rpc('ap_delete_debt', { p_id: id });
+    if (error) throw error;
+  },
+
   // Loans: a vendor's invoices packaged into one repayment schedule (Pay Plan tab).
   async getLoans() {
     const { data, error } = await supabase.rpc('ap_loans_view');
