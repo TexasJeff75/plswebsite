@@ -54,6 +54,44 @@ function AmountList({ rows, empty }) {
   );
 }
 
+// Charges the Cash Flow forecast does not cover, checked by the daily bank update
+// against scripts/bank_rules.json. Charges of $100 or more are also in the daily email.
+function Unplanned({ u }) {
+  if (!u) return null;
+  const items = u.items || [];
+  const big = items.filter((i) => Number(i.amount) >= 100);
+  return (
+    <Section title="Charges not in the forecast"
+      sub={`Charges on ****5761 since ${shortDay(u.since)} that match no Cash Flow line, BILL payment or payroll. ${money(u.covered_total)} of charges were covered by the forecast.`}>
+      {!items.length ? <p className="text-sm text-emerald-300">Every charge in this period is covered by the forecast.</p> : (
+        <>
+          <p className="mb-2 text-sm text-slate-300">
+            {items.length} {items.length === 1 ? 'charge' : 'charges'}, {money(u.total, { cents: true })} in all
+            {big.length ? `, ${big.length} of them $100 or more` : ''}.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase tracking-wider text-slate-400">
+                <tr><th className="py-1.5 pr-3">Date</th><th className="py-1.5 pr-3">Charge</th><th className="py-1.5 text-right">Amount</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {items.map((i, n) => (
+                  <tr key={`${i.date}-${n}`} className={Number(i.amount) >= 100 ? 'text-amber-200' : 'text-slate-300'}>
+                    <td className="whitespace-nowrap py-1.5 pr-3 text-slate-400">{shortDay(i.date)}{i.pending ? ' (pending)' : ''}</td>
+                    <td className="py-1.5 pr-3"><span>{i.name}</span>{i.description && i.description !== i.name && <span className="block text-xs text-slate-500">{i.description}</span>}</td>
+                    <td className="py-1.5 text-right tabular-nums">{money(i.amount, { cents: true })}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">Amber rows are $100 or more. To have a charge counted as covered, add a line for it on Cash Flow and ask for a matching rule to be added.</p>
+        </>
+      )}
+    </Section>
+  );
+}
+
 // Monthly totals under the chart. Clicking a row picks that month for the cards above.
 function MonthTotals({ months, selected, onSelect }) {
   if (!months.length) return null;
@@ -205,6 +243,8 @@ export default function BankDashboard() {
           </div>
         </Section>
       </div>
+
+      <Unplanned u={d.unplanned} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="Top payees, last 30 days" sub="BILL vendor payments are added together on one line. Gusto covers payroll, payroll taxes and fees.">

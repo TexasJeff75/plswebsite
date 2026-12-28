@@ -15,9 +15,13 @@ raw.json holds BankBridge answers for account ****5761:
   since_monday: sum of the amounts of ALL transactions on ****5761 (posted AND pending) dated this
               week's Monday through today, as BankBridge gives them (positive = money out). The
               current balance includes pending items, so balance + since_monday = last Sunday's ending.
+  charges:    (optional) every money-out transaction on ****5761 (amount > 0, posted AND pending) from the
+              Sunday 13 days before last Sunday through today: [{date, name, merchant_name, amount, pending}].
+              Each one is checked against scripts/bank_rules.json; those no rule covers are listed as
+              charges not in the forecast (data.unplanned) and printed as UNPLANNED lines.
 out.json is the body to POST to the cash-import function ({"bank_snapshot": {...}}).
 """
-import json, re, sys, datetime
+import json, os, re, sys, datetime
 raw = json.load(open(sys.argv[1]))
 CAT = {'TRANSFER_OUT':'Transfers out (BILL, payroll)','LOAN_PAYMENTS':'Loan and card payments','GOVERNMENT_AND_NON_PROFIT':'Payroll taxes and government',
  'GENERAL_SERVICES':'Services, fees and insurance','HOME_IMPROVEMENT':'Rent and facilities','GENERAL_MERCHANDISE':'Supplies and purchases',
@@ -74,8 +78,32 @@ for g in raw['payees']['groups']:
     k = payee(g['group']); r = by.setdefault(k, {'payee': k, 'total': 0, 'count': 0}); r['total'] += g['total']; r['count'] += g['transaction_count']
 payees = sorted(({**r, 'total': round(r['total'], 2)} for r in by.values()), key=lambda r: -r['total'])[:10]
 rec = sorted([{'merchant': r['merchant'], 'frequency': r['frequency'], 'amount': r['amount'], 'last_charge': r['last_charge']} for r in raw['recurring']['recurring']], key=lambda r: -r['amount'])
+# Charges the forecast does not cover (see scripts/bank_rules.json).
+unplanned = None
+if 'charges' in raw:
+    # BANK_RULES names the rules file; otherwise it is found next to this script or under scripts/.
+    rules_file = os.environ.get('BANK_RULES') or next((f for f in (
+        os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'bank_rules.json'), os.path.join('scripts', 'bank_rules.json'))
+        if os.path.exists(f)), 'bank_rules.json')
+    rules = [(re.compile(r['pattern'], re.I), r['covered_by']) for r in json.load(open(rules_file))['rules']]
+    items, covered = [], 0.0
+    for t in raw['charges']:
+        amt = float(t['amount'])
+        if amt <= 0: continue
+        if any(rx.search(t.get('name') or '') or rx.search(t.get('merchant_name') or '') for rx, _ in rules):
+            covered += amt; continue
+        items.append({'date': t['date'], 'name': t.get('merchant_name') or t.get('name'), 'description': t.get('name'), 'amount': round(amt, 2), 'pending': bool(t.get('pending'))})
+    items.sort(key=lambda x: (x['date'], x['amount']), reverse=True)
+    dates = [t['date'] for t in raw['charges']]
+    unplanned = {'since': raw.get('charges_since') or (min(dates) if dates else raw['as_of']), 'items': items,
+                 'total': round(sum(i['amount'] for i in items), 2), 'covered_total': round(covered, 2)}
 acct = next(a for a in raw['accounts']['accounts'] if a['mask'] == '5761')
 snap = {'bank_snapshot': {'account_last4': '5761', 'data': {'as_of': raw['as_of'], 'balance': acct['current_balance'], 'available': acct['available_balance'],
-        'months': months, 'weekly': weekly, 'categories_30d': cats, 'payees_30d': payees, 'recurring': rec}}, 'source': raw.get('source', 'daily bank update')}
+        'months': months, 'weekly': weekly, 'categories_30d': cats, 'payees_30d': payees, 'recurring': rec,
+        **({'unplanned': unplanned} if unplanned is not None else {})}}, 'source': raw.get('source', 'daily bank update')}
 json.dump(snap, open(sys.argv[2], 'w'))
 print('months', [m['month'] for m in months], 'weeks', len(weekly), 'payees', [p['payee'] for p in payees][:5], 'bytes', len(json.dumps(snap)))
+if unplanned is not None:
+    print('not in forecast', len(unplanned['items']), 'charges', unplanned['total'])
+    for i in unplanned['items']:
+        print('UNPLANNED', i['date'], f"{i['amount']:.2f}", 'pending' if i['pending'] else 'posted', i['description'])

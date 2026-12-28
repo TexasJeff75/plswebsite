@@ -1,0 +1,22 @@
+{
+  "_about": "Bank charges on ****5761 that the Cash Flow forecast already covers. Each pattern is a regular expression, matched without regard to case against the bank description and the merchant name. A charge that matches no rule is listed as not in the forecast on the Bank tab and in the daily cash email. To stop flagging a charge, add a rule here.",
+  "rules": [
+    {"pattern": "^BILL\\.COM PAYABLES", "covered_by": "BILL vendor payments"},
+    {"pattern": "^GUSTO", "covered_by": "Payroll and Gusto Fees"},
+    {"pattern": "^SSBTRUSTOPS", "covered_by": "401(k) Contributions"},
+    {"pattern": "^HEALTH CARE SERV", "covered_by": "BCBSTX"},
+    {"pattern": "^TELGE WAREHOUSES", "covered_by": "Rent"},
+    {"pattern": "^INTUIT FINANCING", "covered_by": "QB Term Loan"},
+    {"pattern": "^TRUSTMARK", "covered_by": "TrustMark Loan"},
+    {"pattern": "^NRG ", "covered_by": "Electric"},
+    {"pattern": "^CAPITAL ONE", "covered_by": "Credit Card"},
+    {"pattern": "AMAZON|AMZN", "covered_by": "Amazon"},
+    {"pattern": "IMCS INC", "covered_by": "IMCS"},
+    {"pattern": "HARTFORD", "covered_by": "Hartford Insurance"},
+    {"pattern": "THE GUARDIAN", "covered_by": "Guardian Insurance"},
+    {"pattern": "^INTUIT QBOOKS", "covered_by": "QuickBooks Subscription"},
+    {"pattern": "^INTUIT \\d+ TRAN FEE", "covered_by": "Intuit Processing Fees"},
+    {"pattern": "^REMOTE COO", "covered_by": "Remote COO (planned outside the bank feed)"},
+    {"pattern": "^QUAD SPEC", "covered_by": "Quad Spec (vendor)"}
+  ]
+}
