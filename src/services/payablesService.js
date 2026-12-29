@@ -55,6 +55,29 @@ export const payablesService = {
     return data;
   },
 
+  // Everything the Statements tab needs: vendors, bills, payments and credits.
+  // Reads in pages of 1,000 rows, the most Supabase returns at once.
+  async getStatementData() {
+    const all = async (table, cols, filter) => {
+      const out = [];
+      for (let start = 0; ; start += 1000) {
+        let q = supabase.from(table).select(cols).order('id').range(start, start + 999);
+        if (filter) q = filter(q);
+        const { data, error } = await q;
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < 1000) return out;
+      }
+    };
+    const [vendors, bills, payments, credits] = await Promise.all([
+      all('ap_vendors', 'id, name, email, city, state, archived'),
+      all('ap_bills', 'id, vendor_id, vendor_name, invoice_number, invoice_date, due_date, amount, due_amount, description', (q) => q.eq('archived', false)),
+      all('ap_payments', 'id, vendor_id, vendor_name, amount, process_date, single_status, confirmation_number, transaction_number, description, ap_payment_bills(bill_id, amount)'),
+      all('ap_vendor_credits', 'id, vendor_id, reference_number, credit_date, amount, description', (q) => q.eq('archived', false)),
+    ]);
+    return { vendors, bills, payments, credits };
+  },
+
   async getVendorDetail(vendorId) {
     const { data, error } = await supabase.rpc('ap_vendor_detail', { p_vendor_id: vendorId });
     if (error) throw error;
