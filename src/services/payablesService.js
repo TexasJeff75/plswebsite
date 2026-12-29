@@ -1,4 +1,25 @@
 import { supabase } from '../lib/supabase';
+import { schedule as debtSchedule } from '../components/payables/debtMath';
+
+// Debts tab payments (counted debts only), by Cash Flow week (Sunday start).
+// Payments due from today on; earlier weeks use the bank's actual numbers.
+function debtWeeks(debts, from, to) {
+  const yesterday = new Date(Date.now() - 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+  const sunday = (iso) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+    return d.toISOString().slice(0, 10);
+  };
+  return debts.filter((d) => d.in_cash_flow === true).map((d) => {
+    const weeks = {};
+    for (const p of debtSchedule(d, yesterday).payments) {
+      const w = sunday(p.date);
+      if (w < from || w > to) continue;
+      weeks[w] = { planned: Math.round(((weeks[w]?.planned || 0) + p.amount) * 100) / 100 };
+    }
+    return { vendor_id: `debt-${d.id}`, debt_id: d.id, vendor_name: d.name, group: 'vendors', weeks };
+  }).filter((r) => Object.keys(r.weeks).length);
+}
 
 async function functionError(error) {
   // FunctionsHttpError keeps the response; surface the function's own message.
@@ -32,6 +53,29 @@ export const payablesService = {
     });
     if (error) throw error;
     return data;
+  },
+
+  // Everything the Statements tab needs: vendors, bills, payments and credits.
+  // Reads in pages of 1,000 rows, the most Supabase returns at once.
+  async getStatementData() {
+    const all = async (table, cols, filter) => {
+      const out = [];
+      for (let start = 0; ; start += 1000) {
+        let q = supabase.from(table).select(cols).order('id').range(start, start + 999);
+        if (filter) q = filter(q);
+        const { data, error } = await q;
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < 1000) return out;
+      }
+    };
+    const [vendors, bills, payments, credits] = await Promise.all([
+      all('ap_vendors', 'id, name, email, city, state, archived'),
+      all('ap_bills', 'id, vendor_id, vendor_name, invoice_number, invoice_date, due_date, amount, due_amount, description', (q) => q.eq('archived', false)),
+      all('ap_payments', 'id, vendor_id, vendor_name, amount, process_date, single_status, confirmation_number, transaction_number, description, ap_payment_bills(bill_id, amount)'),
+      all('ap_vendor_credits', 'id, vendor_id, reference_number, credit_date, amount, description', (q) => q.eq('archived', false)),
+    ]);
+    return { vendors, bills, payments, credits };
   },
 
   async getVendorDetail(vendorId) {
@@ -173,9 +217,17 @@ export const payablesService = {
 
   // ── Cash flow (weekly grid, weeks start on Sunday) ──
   async getCashFlow({ from, to }) {
-    const { data, error } = await supabase.rpc('ap_cash_flow', { p_from: from, p_to: to });
+    const [{ data, error }, debts] = await Promise.all([
+      supabase.rpc('ap_cash_flow', { p_from: from, p_to: to }),
+      supabase.from('ap_debts').select('*').eq('active', true),
+    ]);
     if (error) throw error;
-    return data;
+    return { ...data, debts: debtWeeks(debts.error ? [] : debts.data || [], data.from, data.to) };
+  },
+
+  async setDebtCashFlow(id, on) {
+    const { error } = await supabase.rpc('ap_set_debt_cash_flow', { p_id: id, p_on: !!on });
+    if (error) throw error;
   },
 
   async getCashSettings() {

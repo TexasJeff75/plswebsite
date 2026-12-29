@@ -310,6 +310,8 @@ export default function CashFlow() {
     const loanRows = allRows.filter((v) => v.loan_id).map(realOnly).filter(hasAny);
     const vendors = allRows.filter((v) => !v.loan_id);
     const rows = vendors.filter(hasAny);
+    // Debts tab payments (debts set to count on Cash Flow).
+    const debtRows = data.debts || [];
     const people = rows.filter((v) => v.group === 'people');
     const others = rows.filter((v) => v.group !== 'people');
     const settings = data.settings || {};
@@ -332,24 +334,25 @@ export default function CashFlow() {
       // Recurring forecast is already inside People and Vendors; shown on its own only as a note.
       const recurringOut = rows.reduce((s, v) => s + num(v.weeks?.[w]?.forecast), 0);
       const loanOut = groupTotal(loanRows, w);
-      const totalOut = manualOut + peopleOut + vendorOut + loanOut;
+      const debtOut = groupTotal(debtRows, w);
+      const totalOut = manualOut + peopleOut + vendorOut + loanOut + debtOut;
       const actual = data.actuals?.[w] !== undefined ? Number(data.actuals[w]) : null;
       let beg = null;
       if (startCash !== null && startWeek && w >= startWeek) {
         beg = w === startWeek ? startCash : (prev ? (prev.actual ?? prev.ending) : null);
       }
       const ending = beg === null ? null : beg + totalIn - totalOut;
-      cols[w] = { totalIn, manualOut, peopleOut, vendorOut, loanOut, recurringOut, totalOut, actual, beg, ending, unplanned: num(data.unplanned?.[w]) };
+      cols[w] = { totalIn, manualOut, peopleOut, vendorOut, loanOut, debtOut, recurringOut, totalOut, actual, beg, ending, unplanned: num(data.unplanned?.[w]) };
       prev = cols[w];
     }
     const weeks = allWeeks.filter((w) => w >= viewFrom);
-    return { weeks, cols, inLines, outLines, people, others, loanRows, minCash, startCash, startWeek };
+    return { weeks, cols, inLines, outLines, people, others, loanRows, debtRows, minCash, startCash, startWeek };
   }, [data, viewFrom]);
 
   if (error) return <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">Could not load the cash flow: {error}</div>;
   if (!model) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-teal-400" /></div>;
 
-  const { weeks, cols, inLines, outLines, people, others, loanRows, minCash, startCash } = model;
+  const { weeks, cols, inLines, outLines, people, others, loanRows, debtRows, minCash, startCash } = model;
   const ahead = weeks.filter((w) => w >= currentWeek);
   const hasBalance = startCash !== null;
   const lowest = hasBalance ? ahead.reduce((lo, w) => (cols[w].ending !== null && (lo === null || cols[w].ending < cols[lo].ending) ? w : lo), null) : null;
@@ -407,14 +410,15 @@ export default function CashFlow() {
   );
 
   const vendorRow = (v, keyPrefix = '') => {
-    const isLoan = !!v.loan_id;
-    const label = isLoan ? v.loan_name : v.vendor_name;
+    const isDebt = !!v.debt_id;
+    const isLoan = !!v.loan_id || isDebt;
+    const label = v.loan_id ? v.loan_name : v.vendor_name;
     const sticky = v.priority ? stickyCell.replace('bg-slate-900', 'bg-amber-950') : stickyCell;
     return (
       <tr key={`${keyPrefix}${v.vendor_id}${isLoan ? `-${v.loan_id}` : ''}`} className={`group ${v.priority ? 'bg-amber-500/10' : ''}`}>
         <th className={`${sticky} font-normal ${v.priority ? 'border-l-2 border-amber-400 text-amber-100' : 'text-slate-300'}`}>
           <span className="flex items-center justify-between gap-2">
-            <span className="truncate" title={isLoan ? `${label}: change these payments with Edit on the loan in Pay Plan.` : v.priority ? `${label} (high priority)` : label}>{label}</span>
+            <span className="truncate" title={isDebt ? `${label}: change these payments with Edit on the Debts tab.` : isLoan ? `${label}: change these payments with Edit on the loan in Pay Plan.` : v.priority ? `${label} (high priority)` : label}>{label}</span>
             {!isLoan && <span className="flex shrink-0 gap-0.5">
               <button type="button" onClick={() => { const cost = (data.recurring || []).find((r) => r.vendor_id === v.vendor_id); setRecurring(cost ? { cost } : { vendorId: v.vendor_id }); }}
                 title={(data.recurring || []).some((r) => r.vendor_id === v.vendor_id) ? 'Edit recurring cost' : 'Add a recurring cost'}
@@ -605,6 +609,7 @@ export default function CashFlow() {
               {totalRow('People (BILL and recurring)', (w) => cols[w].peopleOut, 'text-slate-200')}
               {totalRow('Vendors (BILL and recurring)', (w) => cols[w].vendorOut, 'text-slate-200')}
               {totalRow('Loan payments', (w) => cols[w].loanOut, 'text-violet-200')}
+              {totalRow('Debt payments (Debts tab)', (w) => cols[w].debtOut, 'text-violet-200')}
               {totalRow('Recurring forecast in the lines above', (w) => cols[w].recurringOut, 'text-xs text-pink-200/80')}
               {totalRow('Total out', (w) => cols[w].totalOut, 'font-semibold text-rose-300')}
 
@@ -643,6 +648,9 @@ export default function CashFlow() {
               {sectionRow(`Loans (${loanRows.length})`)}
               {loanRows.map((v) => vendorRow(v, 'l-'))}
               {!loanRows.length && <tr><td className={`${stickyCell} text-xs text-slate-500`}>Make a loan plan on the Pay Plan tab to see its payments here.</td>{weeks.map((w) => <td key={w} className={colClass(w)} />)}</tr>}
+              {sectionRow(`Debts (${debtRows.length})`)}
+              {debtRows.map((v) => vendorRow(v, 'd-'))}
+              {!debtRows.length && <tr><td className={`${stickyCell} text-xs text-slate-500`}>Debts with a monthly payment on the Debts tab show here.</td>{weeks.map((w) => <td key={w} className={colClass(w)} />)}</tr>}
             </tbody>
           </table>
         </div>

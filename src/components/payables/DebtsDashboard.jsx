@@ -18,7 +18,7 @@ const ordinal = (n) => {
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
 };
 const todayIso = () => format(new Date(), 'yyyy-MM-dd');
-const EMPTY = { id: null, name: '', lender: '', kind: 'loan', balance: '', balance_as_of: todayIso(), apr: '', payment: '', payment_day: '', payoff_date: '', original_amount: '', notes: '' };
+const EMPTY = { id: null, name: '', lender: '', kind: 'loan', balance: '', balance_as_of: todayIso(), apr: '', payment: '', payment_day: '', payoff_date: '', original_amount: '', notes: '', in_cash_flow: true };
 
 function Kpi({ title, value, note }) {
   return (
@@ -45,7 +45,11 @@ function DebtForm({ initial, onClose, onSaved }) {
     if (f.payment_day !== '' && (Number(f.payment_day) < 1 || Number(f.payment_day) > 31)) return setError('Pay day must be 1 to 31.');
     setSaving(true);
     try {
-      await payablesService.saveDebt(f);
+      const id = await payablesService.saveDebt(f);
+      // New debts start counted on Cash Flow; save the switch only when it changes.
+      const on = f.in_cash_flow !== false;
+      const was = f.id ? initial.in_cash_flow !== false : true;
+      if (on !== was) await payablesService.setDebtCashFlow(id || f.id, on);
       onSaved();
     } catch (err) {
       setError(err.message || 'Could not save.');
@@ -76,6 +80,12 @@ function DebtForm({ initial, onClose, onSaved }) {
           <label className={label}>Amount first borrowed<input className={input} type="number" step="0.01" min="0" value={f.original_amount} onChange={set('original_amount')} /></label>
         </div>
         <label className={label}>Notes<input className={input} value={f.notes} onChange={set('notes')} /></label>
+        <label className="flex items-start gap-2 text-sm text-slate-200">
+          <input type="checkbox" className="mt-1" checked={f.in_cash_flow !== false} onChange={(e) => setF((p) => ({ ...p, in_cash_flow: e.target.checked }))} />
+          <span>Count the payments on Cash Flow
+            <span className="block text-xs text-slate-500">Turn this off if the payment already has its own line on Cash Flow, so it isn&apos;t counted twice.</span>
+          </span>
+        </label>
         <p className="text-xs text-slate-500">The balance is moved forward each month by the payment and the interest, so it only needs updating now and then, for example from a statement.</p>
         {error && <p className="text-sm text-red-300">{error}</p>}
         <div className="flex justify-end gap-2">
@@ -185,7 +195,7 @@ export default function DebtsDashboard() {
                   <tr key={r.key}>
                     <td className="py-2 pr-3">
                       <p className="font-medium text-white">{r.name}</p>
-                      <p className="text-xs text-slate-500">{[r.kind, r.lender].filter(Boolean).join(' · ')}{r.day ? ` · pays on the ${ordinal(r.day)}` : ''}</p>
+                      <p className="text-xs text-slate-500">{[r.kind, r.lender].filter(Boolean).join(' · ')}{r.day ? ` · pays on the ${ordinal(r.day)}` : ''}{r.debt?.in_cash_flow === false ? ' · own line on Cash Flow' : ''}</p>
                       <p className="text-xs text-slate-500">{r.note}</p>
                     </td>
                     <td className="py-2 pr-3 text-right tabular-nums">{money(r.owed, { cents: true })}</td>

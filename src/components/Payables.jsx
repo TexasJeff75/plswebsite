@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
-import { AlertCircle, BarChart3, CalendarClock, CalendarDays, FileSpreadsheet, Landmark, Wallet, Loader2, Lock, RefreshCw, Scale, TrendingDown } from 'lucide-react';
+import { AlertCircle, BarChart3, CalendarClock, CalendarDays, FileSpreadsheet, Landmark, Wallet, Loader2, Lock, RefreshCw, Scale, ScrollText, TrendingDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { payablesService } from '../services/payablesService';
 import SpendDashboard from './payables/SpendDashboard';
@@ -9,6 +9,7 @@ import PayPlan from './payables/PayPlan';
 import CashFlow from './payables/CashFlow';
 import BankDashboard from './payables/BankDashboard';
 import DebtsDashboard from './payables/DebtsDashboard';
+import StatementsDashboard from './payables/StatementsDashboard';
 import PayCalendar from './payables/PayCalendar';
 import { exportRange, readWeeksAhead } from './payables/exportRange';
 
@@ -20,6 +21,7 @@ const TABS = [
   { id: 'cash', label: 'Cash Flow', icon: Wallet },
   { id: 'bank', label: 'Bank', icon: Landmark },
   { id: 'debts', label: 'Debts', icon: Scale },
+  { id: 'statements', label: 'Statements', icon: ScrollText },
 ];
 
 const SYNC_LABELS = {
@@ -255,6 +257,7 @@ export default function Payables() {
           {tab === 'cash' && <CashFlow key={`cash-${refreshKey}`} />}
           {tab === 'bank' && <BankDashboard key={`bank-${refreshKey}`} />}
           {tab === 'debts' && <DebtsDashboard key={`debts-${refreshKey}`} />}
+          {tab === 'statements' && <StatementsDashboard key={`statements-${refreshKey}`} />}
         </>
       )}
     </div>
