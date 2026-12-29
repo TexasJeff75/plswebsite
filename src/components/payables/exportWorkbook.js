@@ -91,6 +91,7 @@ export function cashModel(cash, showFrom) {
   // Loan rows (a loan's payments and interest) get their own section and line.
   const loanRows = allRows.filter((v) => v.loan_id).map(realOnly).filter(hasAny).map((v) => ({ ...v, vendor_name: v.loan_name || v.vendor_name }));
   const vendors = allRows.filter((v) => !v.loan_id);
+  const debtRows = cash.debts || [];
   const rows = vendors.filter(hasAny);
   const people = rows.filter((v) => v.group === 'people');
   const others = rows.filter((v) => v.group !== 'people');
@@ -111,18 +112,19 @@ export function cashModel(cash, showFrom) {
     // Already inside people and vendors; shown on its own only as a note.
     const recurringOut = rows.reduce((s, v) => s + num(v.weeks?.[w]?.forecast), 0);
     const loanOut = groupTotal(loanRows, w);
-    const totalOut = manualOut + peopleOut + vendorOut + loanOut;
+    const debtOut = groupTotal(debtRows, w);
+    const totalOut = manualOut + peopleOut + vendorOut + loanOut + debtOut;
     const actual = cash.actuals?.[w] !== undefined ? Number(cash.actuals[w]) : null;
     let beg = null;
     if (startCash !== null && startWeek && w >= startWeek) {
       beg = w === startWeek ? startCash : (prev ? (prev.actual ?? prev.ending) : null);
     }
     const ending = beg === null ? null : beg + totalIn - totalOut;
-    cols[w] = { totalIn, manualOut, peopleOut, vendorOut, loanOut, recurringOut, totalOut, actual, beg, ending, unplanned: num(cash.unplanned?.[w]) };
+    cols[w] = { totalIn, manualOut, peopleOut, vendorOut, loanOut, debtOut, recurringOut, totalOut, actual, beg, ending, unplanned: num(cash.unplanned?.[w]) };
     prev = cols[w];
   }
   const weeks = allWeeks.filter((w) => !showFrom || w >= showFrom);
-  return { weeks, cols, inLines, outLines, people, others, loanRows, cellTotal, minCash };
+  return { weeks, cols, inLines, outLines, people, others, loanRows, debtRows, cellTotal, minCash };
 }
 
 // ── Styling (light versions of the Payables page colors) ──
@@ -190,7 +192,7 @@ function legendRows(ws, items) {
 }
 
 function cashSheet(wb, model, currentWeek) {
-  const { weeks, cols, inLines, outLines, people, others, loanRows, cellTotal, minCash } = model;
+  const { weeks, cols, inLines, outLines, people, others, loanRows, debtRows, cellTotal, minCash } = model;
   const ws = wb.addWorksheet('Cash Flow Forecast', { views: [{ state: 'frozen', xSplit: 1, ySplit: 4 }] });
   ws.columns = [{ width: 40 }, ...weeks.map(() => ({ width: 13 }))];
   titleRows(ws, 'Cash Flow Forecast', `Weeks run Sunday to Saturday. Purple column = current week. Exported ${format(new Date(), 'MMM d, yyyy h:mm a')}.`);
@@ -251,6 +253,7 @@ function cashSheet(wb, model, currentWeek) {
   const peopleOutRow = addLine('People payments (BILL and recurring)', (w) => cols[w].peopleOut, { indent: true, labelColor: C.people }).number;
   const vendorOutRow = addLine('Vendor payments (BILL and recurring)', (w) => cols[w].vendorOut, { indent: true, labelColor: C.vendors }).number;
   const loanOutRow = addLine('Loan payments', (w) => cols[w].loanOut, { indent: true, labelColor: C.vendors }).number;
+  const debtOutRow = addLine('Debt payments (Debts tab)', (w) => cols[w].debtOut, { indent: true, labelColor: C.vendors }).number;
   const totalOutRow = addLine('Total money out', (w) => cols[w].totalOut, { bold: true, total: true }).number;
   addLine('Recurring forecast in the lines above (not added again)', (w) => cols[w].recurringOut, { indent: true, labelColor: C.forecastText, cellStyle: () => ({ text: C.forecastText }) });
   const endRow = addLine('Ending balance (forecast)', (w) => cols[w].ending, { bold: true, total: true }).number;
@@ -268,6 +271,10 @@ function cashSheet(wb, model, currentWeek) {
   section('LOANS (detail behind Loan payments)');
   const loanDetailRows = loanRows.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: v.group === 'people' ? C.people : C.vendors, cellStyle: vendorStyle(v) }).number);
   const totalLoanRow = addLine('Total loan payments', (w) => cols[w].loanOut, { bold: true, total: true }).number;
+  ws.addRow([]);
+  section('DEBTS (detail behind Debt payments)');
+  const debtDetailRows = debtRows.map((v) => addLine(v.vendor_name, (w) => cellTotal(v.weeks?.[w]), { indent: true, labelColor: C.vendors, cellStyle: vendorStyle(v) }).number);
+  const totalDebtRow = addLine('Total debt payments', (w) => cols[w].debtOut, { bold: true, total: true }).number;
 
   // Live formulas: change any amount and the totals and balances update.
   const sumOf = (L, list) => (list.length ? list.map((r) => `${L}${r}`).join('+') : '0');
@@ -282,7 +289,9 @@ function cashSheet(wb, model, currentWeek) {
     setFormula(cell(vendorOutRow), `${L}${totalVendorRow}`);
     setFormula(cell(totalLoanRow), sumRange(L, loanDetailRows));
     setFormula(cell(loanOutRow), `${L}${totalLoanRow}`);
-    setFormula(cell(totalOutRow), [...outRows, peopleOutRow, vendorOutRow, loanOutRow].map((r) => `${L}${r}`).join('+'));
+    setFormula(cell(totalDebtRow), sumRange(L, debtDetailRows));
+    setFormula(cell(debtOutRow), `${L}${totalDebtRow}`);
+    setFormula(cell(totalOutRow), [...outRows, peopleOutRow, vendorOutRow, loanOutRow, debtOutRow].map((r) => `${L}${r}`).join('+'));
     if (cols[w].beg === null) return;
     if (i > 0 && cols[weeks[i - 1]].beg !== null) {
       const P = ws.getColumn(i + 1).letter;
