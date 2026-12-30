@@ -3,6 +3,7 @@
 // with a fake BILL and an in-memory store.
 
 import { BillApiError, BillClient } from "../bill-sync/sync.ts";
+import { nextBusinessDay } from "./businessDay.ts";
 
 export const LARGE_BATCH = 25_000;
 
@@ -225,8 +226,9 @@ export async function releaseInstallments(
       await skip(inst, bank?.reason || "That bank account cannot pay this vendor.");
       continue;
     }
-    // Never earlier than planned, today, or the earliest date BILL allows.
-    const processDate = [inst.planned_date, opts.today, bank.processDate].filter(Boolean).sort().pop()!;
+    // Never earlier than planned, today, or the earliest date BILL allows, and
+    // moved to the next bank business day (BILL rejects weekends and holidays).
+    const processDate = nextBusinessDay([inst.planned_date, opts.today, bank.processDate].filter(Boolean).sort().pop()!);
 
     let action: { actionId: string; transactionNumber: string };
     try {
